@@ -1446,8 +1446,10 @@ async function syncJoin() {
     // Projekt übernehmen, Anzeige-Einstellungen dieses Geräts behalten
     const keep = {};
     LOCAL_ONLY.forEach((k) => { keep[k] = state.settings[k]; });
+    const prevName = state.pdfName;
     state = normalize(r.state || {});
     Object.assign(state.settings, keep);
+    if (!r.pdf_hash && !state.pdfName) state.pdfName = prevName; // eigenes Skript behalten, wenn das Projekt noch keins hat
     initHashes();
     await DB.set('state', state);
     localPdfHash = '';

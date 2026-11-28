@@ -1,6 +1,6 @@
 // Offline-Speicher: App-Dateien liegen im Cache, damit alles ohne WLAN läuft.
 // Neue Version: CACHE hochzählen.
-const CACHE = 'licht-v11';
+const CACHE = 'licht-v12';
 const ASSETS = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js',
