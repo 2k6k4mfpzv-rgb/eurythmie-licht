@@ -102,10 +102,10 @@ function defaultState() {
       term: 'Cue',
       triggers: ['Text', 'Musik', 'Bewegung', 'Sonstiges'],
       fields: [
-        { id: uid(), name: 'Pult (Szene / Speicher)', type: 'text' },
         { id: uid(), name: 'Überblendzeit (Sek.)', type: 'number' },
       ],
       areas: [{ id: uid(), name: 'Bühne' }],
+      faders: [], // Namen für Regler, z. B. { id: 'M1', name: 'Grundlicht warm' }
       invertPdf: false,
       red: false,
       dim: 0,
@@ -118,7 +118,7 @@ function normalize(s) {
   const d = defaultState();
   if (!s || typeof s !== 'object') return d;
   const st = Object.assign({}, d.settings, s.settings || {});
-  for (const k of ['triggers', 'fields', 'areas']) if (!Array.isArray(st[k])) st[k] = d.settings[k];
+  for (const k of ['triggers', 'fields', 'areas', 'faders']) if (!Array.isArray(st[k])) st[k] = d.settings[k];
   const cues = Array.isArray(s.cues) ? s.cues : [];
   return {
     version: 1,
@@ -133,6 +133,7 @@ function normalize(s) {
       trigger: String(c.trigger || ''),
       cue: String(c.cue || ''),
       values: c.values && typeof c.values === 'object' ? c.values : {},
+      faders: Array.isArray(c.faders) ? c.faders.map((r) => ({ id: r.id || uid(), f: normF(r.f), to: clamp(Math.round(Number(r.to) || 0), 0, 100) })) : [],
       light: c.light && typeof c.light === 'object' ? c.light : {},
       note: String(c.note || ''),
     })),
@@ -173,6 +174,39 @@ function suggestNumber(page, y) {
   if (!(n < next) && Number.isFinite(next) && next > P.n) n = Math.round(((P.n + next) / 2) * 10) / 10;
   if (n <= P.n) n = Math.round((P.n + 0.1) * 10) / 10;
   return P.pre + String(n);
+}
+
+// ---------- Regler am Pult (M = Speicher, C = Kanal) ----------
+const normF = (s) => String(s || '').toUpperCase().replace(/\s+/g, '').slice(0, 6);
+const faderName = (f) => state.settings.faders.find((x) => normF(x.id) === normF(f))?.name || '';
+// Wo stand jeder Regler vor diesem Cue? Wie bei echten Pulten: Werte gelten weiter, bis sie geändert werden.
+function trackFrom() {
+  const level = {};
+  const res = {};
+  for (const c of sorted()) {
+    const from = {};
+    for (const r of c.faders) if (r.f) from[r.id] = level[r.f] ?? 0;
+    res[c.id] = from;
+    for (const r of c.faders) if (r.f) level[r.f] = r.to;
+  }
+  return res;
+}
+const faderSummary = (c) => c.faders.filter((r) => r.f).map((r) => `${r.f} ${r.to}`).join(' · ');
+function suggestFader(c) {
+  const s = sorted();
+  const i = s.findIndex((x) => x.id === c.id);
+  const last = c.faders[c.faders.length - 1];
+  const ref = last || [...s.slice(0, i)].reverse().find((x) => x.faders.length)?.faders.slice(-1)[0];
+  if (!ref) return 'M1';
+  const m = splitNum(ref.f);
+  return m ? m.pre + (Math.floor(m.n) + 1) : 'M1';
+}
+function faderOptions() {
+  const names = state.settings.faders;
+  const ids = [];
+  for (let i = 1; i <= 36; i++) ids.push('M' + i);
+  for (let i = 1; i <= 48; i++) ids.push('C' + i);
+  return `<datalist id="faderlist">${ids.map((id) => `<option value="${id}">${esc(faderName(id))}</option>`).join('')}${names.filter((n) => !ids.includes(normF(n.id))).map((n) => `<option value="${esc(normF(n.id))}">${esc(n.name)}</option>`).join('')}</datalist>`;
 }
 
 function brightest(c) {
@@ -294,7 +328,7 @@ function renderMarkers() {
     last[c.page] = top;
     const cls = (!show.on && c.id === selectedId ? ' sel' : '') + (c.id === curId ? ' cur' : '') + (c.id === nextId ? ' next' : '');
     p.margin.insertAdjacentHTML('beforeend',
-      `<button class="marker${cls}" data-id="${c.id}" style="top:${top}px;--dot:${brightest(c)}"><span class="mk-num">${esc(c.number)}</span><span class="mk-txt">${esc(c.cue || c.trigger)}</span></button>`);
+      `<button class="marker${cls}" data-id="${c.id}" style="top:${top}px;--dot:${brightest(c)}"><span class="mk-num">${esc(c.number)}</span><span class="mk-txt">${esc(faderSummary(c) || c.cue || c.trigger)}</span></button>`);
     const left = c.x == null ? 0 : c.x * p.sheet.clientWidth;
     p.lines.insertAdjacentHTML('beforeend', `<div class="cueline${cls}${c.x == null ? '' : ' pinned'}" style="top:${c.y * 100}%;left:${left}px"></div>`);
   }
@@ -352,7 +386,7 @@ function createCue(page, y, x = null) {
   const prev = s.filter((c) => c.page < page || (c.page === page && c.y <= y)).pop();
   const light = {};
   for (const a of state.settings.areas) light[a.id] = { ...(prev?.light?.[a.id] || DEFAULT_LIGHT) };
-  const c = { id: uid(), page, y, x, number: suggestNumber(page, y), trigger: state.settings.triggers[0] || '', cue: '', values: {}, light, note: '' };
+  const c = { id: uid(), page, y, x, number: suggestNumber(page, y), trigger: state.settings.triggers[0] || '', cue: '', values: {}, faders: [], light, note: '' };
   state.cues.push(c);
   save();
   stopPlacing();
@@ -431,6 +465,7 @@ function editHTML() {
   const trig = S.triggers.filter((t) => t.trim());
   if (c.trigger && !trig.includes(c.trigger)) trig.push(c.trigger);
   const missing = pages.length && c.page > pages.length;
+  const tf = trackFrom()[c.id] || {};
   return `
     <div class="phead">
       <h2><input class="numinput" data-k="number" value="${esc(c.number)}" aria-label="Nummer" style="width:${Math.max(2, c.number.length + 0.6)}ch"><span class="pg${missing ? ' warn' : ''}">${esc(T())} · Seite ${c.page}${missing ? ' fehlt' : ''}</span></h2>
@@ -444,7 +479,15 @@ function editHTML() {
       ${trig.length ? `<div class="chips">${trig.map((t) => `<button class="chip${t === c.trigger ? ' on' : ''}" data-act="trigger" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
       <div class="group"><div class="cell stack"><textarea data-k="cue" rows="2" placeholder="Wann genau? z. B. „Musik setzt ein“">${esc(c.cue)}</textarea></div></div>
 
-      ${S.fields.length ? `<div class="eyebrow">Am Pult</div><div class="group">${S.fields.map((f) => f.type === 'long'
+      <div class="eyebrow">Regler am Pult</div>
+      ${faderOptions()}
+      <div class="group" id="faderRows">
+        ${c.faders.map((r) => faderRowHTML(r, tf[r.id] ?? 0)).join('')}
+        <button class="addrow" data-act="addrow">${icon('plus')}Regler hinzufügen</button>
+      </div>
+      <p class="help">Welcher Regler wohin, z. B. M2 auf 80. Den Wert davor rechnet die App selbst aus.</p>
+
+      ${S.fields.length ? `<div class="eyebrow">Mehr</div><div class="group">${S.fields.map((f) => f.type === 'long'
         ? `<label class="cell stack"><span class="k">${esc(f.name)}</span><textarea data-f="${f.id}" rows="2" placeholder="–">${esc(c.values[f.id])}</textarea></label>`
         : `<label class="cell"><span class="k">${esc(f.name)}</span><input data-f="${f.id}" ${f.type === 'number' ? 'inputmode="decimal"' : ''} placeholder="–" value="${esc(c.values[f.id])}"></label>`).join('')}</div>` : ''}
 
@@ -461,6 +504,16 @@ function editHTML() {
     </div>`;
 }
 
+function faderRowHTML(r, from) {
+  return `<div class="cell frow" data-row="${r.id}">
+    <input class="fid" data-r="${r.id}" data-p="f" list="faderlist" value="${esc(r.f)}" placeholder="M1" autocapitalize="characters" autocomplete="off" spellcheck="false">
+    <span class="fn">${esc(faderName(r.f))}</span>
+    <input type="range" min="0" max="100" step="5" data-r="${r.id}" data-p="to" value="${r.to}" style="--p:${r.to}%">
+    <span class="fval"><span class="muted">${from} →</span> <b>${r.to}</b></span>
+    <button class="ghost icon del" data-act="delrow" data-id="${r.id}" title="Regler entfernen">${icon('x')}</button>
+  </div>`;
+}
+
 function listHTML() {
   const s = sorted();
   return `
@@ -468,7 +521,7 @@ function listHTML() {
     ${s.length ? `<div class="rows">${s.map((c) => `
       <button class="rowi${c.id === selectedId ? ' sel' : ''}" data-act="open" data-id="${c.id}">
         <span class="n">${esc(c.number)}</span>
-        <span><span class="t">${esc(c.cue) || '<span class="muted">Ohne Stichwort</span>'}</span><span class="m">Seite ${c.page}${c.trigger ? ' · ' + esc(c.trigger) : ''}</span></span>
+        <span><span class="t">${esc(c.cue) || '<span class="muted">Ohne Stichwort</span>'}</span><span class="m">Seite ${c.page}${c.trigger ? ' · ' + esc(c.trigger) : ''}${c.faders.length ? ' · ' + esc(faderSummary(c)) : ''}</span></span>
         <span class="d" style="background:${brightest(c)}"></span>
       </button>`).join('')}</div>`
       : `<div class="empty"><b>Noch leer</b>Tippe oben auf „+ ${esc(T())}“ und dann auf die Stelle im Skript.</div>`}`;
@@ -478,7 +531,7 @@ let settingsTab = 'felder';
 const demoStage = () => stageHTML({ light: Object.fromEntries(state.settings.areas.map((a) => [a.id, { color: DEFAULT_LIGHT.color, level: 70 }])) });
 function settingsHTML() {
   const S = state.settings;
-  const tabs = [['felder', 'Felder'], ['buehne', 'Bühne'], ['anzeige', 'Anzeige'], ['daten', 'Daten']];
+  const tabs = [['felder', 'Felder'], ['pult', 'Pult'], ['buehne', 'Bühne'], ['anzeige', 'Anzeige'], ['daten', 'Daten']];
   let body = '';
   if (settingsTab === 'felder') {
     const typeSel = (f) => `<select data-s="ftype" data-id="${f.id}">${[['text', 'Text'], ['number', 'Zahl'], ['long', 'Langer Text']].map(([v, l]) => `<option value="${v}" ${f.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
@@ -499,6 +552,14 @@ function settingsHTML() {
         ${S.triggers.map((t, i) => `<div class="cell"><input class="l" data-s="trig" data-i="${i}" value="${esc(t)}" placeholder="z. B. Musik"><button class="ghost icon del" data-act="deltrig" data-i="${i}" title="Löschen">${icon('x')}</button></div>`).join('')}
         <button class="addrow" data-act="addtrig">${icon('plus')}Art hinzufügen</button>
       </div>`;
+  } else if (settingsTab === 'pult') {
+    body = `
+      <div class="eyebrow">Speicher und Kanäle benennen</div>
+      <div class="group">
+        ${S.faders.map((f, i) => `<div class="cell"><input class="fid" data-s="fdid" data-i="${i}" value="${esc(f.id)}" placeholder="M1" autocapitalize="characters" spellcheck="false"><input class="l" data-s="fdname" data-i="${i}" value="${esc(f.name)}" placeholder="z. B. Grundlicht warm"><button class="ghost icon del" data-act="delfd" data-i="${i}" title="Löschen">${icon('x')}</button></div>`).join('')}
+        <button class="addrow" data-act="addfd">${icon('plus')}Name hinzufügen</button>
+      </div>
+      <p class="help">M1 bis M36 sind die gespeicherten Stimmungen, C sind einzelne Kanäle. Gib ihnen Namen wie auf deinem Klebeband, dann stehen sie überall dabei, auch in der Show.</p>`;
   } else if (settingsTab === 'buehne') {
     body = `
       <div class="eyebrow">Vorschau</div>
@@ -536,7 +597,7 @@ function settingsHTML() {
       </div>
       <div class="eyebrow">Gefahrenzone</div>
       <div class="group"><button class="action danger" data-act="reset">${icon('trash')}<span class="grow">Alles löschen</span></button></div>
-      <p class="help">Alle Daten liegen nur auf diesem Gerät. Version 1.1</p>`;
+      <p class="help">Alle Daten liegen nur auf diesem Gerät. Version 1.2</p>`;
   }
   return `
     <div class="phead"><h2>Einstellungen</h2><button class="ghost icon" data-act="close" title="Schließen">${icon('x')}</button></div>
@@ -556,6 +617,21 @@ function onPanelInput(e) {
       if (t.dataset.k === 'number') t.style.width = Math.max(2, t.value.length + 0.6) + 'ch';
     }
     else if (t.dataset.f) c.values[t.dataset.f] = t.value;
+    else if (t.dataset.r) {
+      const r = c.faders.find((x) => x.id === t.dataset.r);
+      if (!r) return;
+      const row = t.closest('.frow');
+      if (t.dataset.p === 'f') {
+        r.f = normF(t.value);
+        if (e.type === 'change') t.value = r.f;
+        row.querySelector('.fn').textContent = faderName(r.f);
+      } else {
+        r.to = clamp(Math.round(Number(t.value)), 0, 100);
+        t.style.setProperty('--p', r.to + '%');
+      }
+      const from = trackFrom()[c.id]?.[r.id] ?? 0;
+      row.querySelector('.fval').innerHTML = `<span class="muted">${from} →</span> <b>${r.to}</b>`;
+    }
     else if (t.dataset.a) {
       const L = c.light[t.dataset.a] || (c.light[t.dataset.a] = { color: DEFAULT_LIGHT.color, level: 0 });
       const range = t.parentElement.querySelector('input[type=range]');
@@ -581,6 +657,9 @@ function onPanelInput(e) {
     else if (k === 'fname' || k === 'ftype') {
       const f = S.fields.find((x) => x.id === t.dataset.id);
       if (f) f[k === 'fname' ? 'name' : 'type'] = t.value;
+    } else if (k === 'fdid' || k === 'fdname') {
+      const f = S.faders[Number(t.dataset.i)];
+      if (f) { if (k === 'fdid') { f.id = normF(t.value); } else f.name = t.value; }
     } else if (k === 'aname') {
       const a = S.areas.find((x) => x.id === t.dataset.id);
       if (a) a.name = t.value;
@@ -637,6 +716,28 @@ panel.addEventListener('click', async (e) => {
         save();
         closePanel();
       }
+      break;
+    case 'addfd': {
+      const used = new Set(S.faders.map((f) => normF(f.id)));
+      let n = 1;
+      while (used.has('M' + n)) n++;
+      S.faders.push({ id: 'M' + n, name: '' });
+      save();
+      renderPanel();
+      panel.querySelectorAll('[data-s="fdname"]').forEach((el, i, all) => { if (i === all.length - 1) el.focus(); });
+      break;
+    }
+    case 'delfd': S.faders.splice(Number(b.dataset.i), 1); save(); renderPanel(); break;
+    case 'addrow': {
+      if (!c) break;
+      c.faders.push({ id: uid(), f: suggestFader(c), to: 100 });
+      save();
+      renderPanel();
+      renderMarkers();
+      break;
+    }
+    case 'delrow':
+      if (c) { c.faders = c.faders.filter((r) => r.id !== b.dataset.id); save(); renderPanel(); renderMarkers(); }
       break;
     case 'addfield': S.fields.push({ id: uid(), name: 'Neues Feld', type: 'text' }); save(); renderPanel(); break;
     case 'delfield': {
@@ -808,11 +909,13 @@ $('#importInput').addEventListener('change', async (e) => {
 function printList() {
   const S = state.settings;
   const s = sorted();
+  const tf = trackFrom();
   $('#print').innerHTML = `
     <h1>${esc(T())}-Liste</h1>
     <p>${esc(state.pdfName)} · Stand ${new Date().toLocaleString('de-DE')} · ${s.length} Einträge</p>
-    <table><thead><tr><th>Nr.</th><th>S.</th><th>Stichwort</th>${S.fields.map((f) => `<th>${esc(f.name)}</th>`).join('')}<th>Licht</th><th>Notiz</th></tr></thead>
+    <table><thead><tr><th>Nr.</th><th>S.</th><th>Stichwort</th><th>Regler</th>${S.fields.map((f) => `<th>${esc(f.name)}</th>`).join('')}<th>Licht</th><th>Notiz</th></tr></thead>
     <tbody>${s.map((c) => `<tr><td><b>${esc(c.number)}</b></td><td>${c.page}</td><td>${c.trigger ? `<i>${esc(c.trigger)}</i><br>` : ''}${esc(c.cue)}</td>
+      <td>${c.faders.filter((r) => r.f).map((r) => `<b>${esc(r.f)}</b> ${tf[c.id]?.[r.id] ?? 0}→${r.to}`).join('<br>')}</td>
       ${S.fields.map((f) => `<td>${esc(c.values[f.id])}</td>`).join('')}
       <td>${S.areas.map((a) => { const L = c.light[a.id]; return L && L.level > 0 ? `<span class="sw" style="background:${safeColor(L.color)}"></span>${esc(a.name)} ${L.level} %` : ''; }).filter(Boolean).join('<br>') || 'aus'}</td>
       <td>${esc(c.note)}</td></tr>`).join('')}</tbody></table>`;
@@ -898,6 +1001,22 @@ function jumpTo(id) {
   toast(`${T()} ${getCue(id).number} ist jetzt als Nächstes dran.`);
 }
 
+function consoleHTML(c, from) {
+  const rows = c.faders.filter((r) => r.f);
+  if (!rows.length) return '';
+  return `<div class="console">${rows.map((r) => {
+    const f0 = from[r.id] ?? 0;
+    const dir = r.to > f0 ? 'up' : r.to < f0 ? 'down' : 'same';
+    const nm = faderName(r.f);
+    return `<div class="fd ${dir}" title="${esc(nm)}">
+      <div class="track" style="--to:${r.to}%;--from:${f0}%"><i></i><span class="from"></span><span class="cap"></span></div>
+      <span class="fl">${esc(r.f)}</span>
+      <span class="fv">${f0} → <b>${r.to}</b></span>
+      ${nm ? `<span class="fname">${esc(nm)}</span>` : ''}
+    </div>`;
+  }).join('')}</div>`;
+}
+
 function specsHTML(c) {
   const items = state.settings.fields.filter((f) => String(c.values[f.id] ?? '').trim() !== '');
   if (!items.length) return '';
@@ -926,6 +1045,7 @@ function renderShow() {
         <div class="slabel">Als Nächstes</div>
         <div class="next-top"><span class="next-num">${esc(nxt.number)}</span>${nxt.trigger ? `<span class="tag">${esc(nxt.trigger)}</span>` : ''}</div>
         <div class="next-cue${nxt.cue ? '' : ' empty-cue'}">${esc(nxt.cue) || 'Kein Stichwort eingetragen'}</div>
+        ${consoleHTML(nxt, trackFrom()[nxt.id] || {})}
         ${specsHTML(nxt)}
         ${stageHTML(nxt)}
         ${nxt.note ? `<div class="snote">${esc(nxt.note)}</div>` : ''}`
@@ -934,7 +1054,7 @@ function renderShow() {
     <div class="now">
       <span class="k">Jetzt</span>
       ${cur
-        ? `<span class="v"><b>${esc(cur.number)}</b>${esc(cur.cue)}</span>${stageHTML(cur, 'small')}`
+        ? `<span class="v"><b>${esc(cur.number)}</b>${esc(faderSummary(cur) || cur.cue)}</span>${stageHTML(cur, 'small')}`
         : `<span class="v">Bereit. Leertaste, Pfeil rechts oder Pedal = GO</span>`}
     </div>
     <div class="controls">
