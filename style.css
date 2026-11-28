@@ -144,6 +144,7 @@ body.placing .sheet { cursor: crosshair; }
 .cueline.next { --lc: rgba(232, 150, 30, .9); height: 2px; }
 .cueline.ghost { --lc: rgba(232, 150, 30, .9); }
 .marker {
+  cursor: pointer;
   position: absolute; left: 10px; right: 2px; height: 28px; padding: 0 8px 0 0; gap: 7px; justify-content: flex-start;
   border-radius: 7px; background: var(--surface); border: 1px solid var(--line); font-size: 12px; overflow: hidden;
 }
@@ -157,7 +158,18 @@ body.placing .sheet { cursor: crosshair; }
 
 /* Seitenleiste */
 #panel { width: 380px; flex: none; overflow: auto; -webkit-overflow-scrolling: touch; background: var(--surface); border-left: 1px solid var(--line); }
-@media (max-width: 1050px) { #panel { position: absolute; right: 0; top: 0; bottom: 0; width: min(400px, 100vw); z-index: 20; box-shadow: var(--shadow); } }
+#panel:not(.hidden) { animation: slidein .22s cubic-bezier(.2, .8, .2, 1); }
+@keyframes slidein { from { transform: translateX(24px); opacity: 0; } }
+@media (max-width: 1050px) and (orientation: landscape) { #panel { position: absolute; right: 0; top: 0; bottom: 0; width: min(400px, 100vw); z-index: 20; box-shadow: var(--shadow); } }
+/* iPad hochkant: Leiste als Blatt von unten, Skript bleibt oben sichtbar */
+@media (max-width: 1050px) and (orientation: portrait) {
+  #main { flex-direction: column; }
+  #panel { width: 100%; height: 56%; flex: none; border-left: 0; border-top: 1px solid var(--line2); border-radius: 16px 16px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.5); }
+  #panel:not(.hidden) { animation-name: sheetin; }
+  .phead { border-radius: 16px 16px 0 0; }
+  .pbody { max-width: 680px; margin: 0 auto; }
+}
+@keyframes sheetin { from { transform: translateY(40px); opacity: 0; } }
 .phead {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 2px; min-height: 56px; padding: 8px 10px 8px 18px;
   background: rgba(20, 20, 22, .92); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line);
@@ -244,18 +256,20 @@ body.showing.noscript #showpanel { width: 100%; max-width: none; border-left: 0;
   body.showing #showpanel { width: 100%; max-width: none; min-width: 0; flex: 1; border-left: 0; border-top: 1px solid var(--line); }
 }
 .sbar { display: flex; align-items: center; gap: 8px; }
-.rec { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; }
+.rec { flex: none; white-space: nowrap; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; }
 .rec::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #ff5252; box-shadow: 0 0 8px #ff5252; }
-.scount { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; margin-left: 6px; }
+.scount { flex: none; white-space: nowrap; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; margin-left: 6px; }
 .sbar .grow { flex: 1; }
 .sbar button { height: 32px; font-size: 13px; padding: 0 10px; }
 .reddot { width: 8px; height: 8px; border-radius: 50%; background: #ff4040; }
 .progress { height: 3px; border-radius: 3px; background: var(--surface3); overflow: hidden; margin-top: -4px; }
 .progress i { display: block; height: 100%; background: var(--accent); transition: width .3s ease; }
 .nextcard {
-  flex: 1 0 auto; display: flex; flex-direction: column; padding: 18px 20px; border-radius: 16px;
+  flex: none; display: flex; flex-direction: column; padding: 18px 20px; border-radius: 16px;
   border: 1px solid rgba(255, 181, 71, .22); background: linear-gradient(180deg, rgba(255, 181, 71, .07), transparent 45%), var(--bg2);
 }
+.nextcard > * { animation: rise .2s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(5px); } }
 .slabel { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: 10px; }
 .next-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .next-num { font-size: 76px; font-weight: 750; line-height: .9; letter-spacing: -.04em; color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -270,13 +284,14 @@ body.showing.noscript #showpanel { width: 100%; max-width: none; border-left: 0;
 .snote::before { content: "Notiz · "; color: var(--muted); }
 .end { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--muted); gap: 6px; }
 .end b { color: var(--text); font-size: 20px; }
-.now { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; min-height: 54px; }
+.now { margin-top: auto; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; min-height: 54px; }
 .now .k { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--cur); flex: none; }
 .now .v { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text2); }
 .now .v b { color: var(--text); margin-right: 6px; font-variant-numeric: tabular-nums; }
 .now .stage { width: 110px; flex: none; }
 .controls { display: flex; gap: 10px; }
 .controls .back { width: 92px; height: 84px; border-radius: 16px; flex: none; }
+.controls .back svg.i { width: 24px; height: 24px; }
 .controls .go {
   flex: 1; height: 84px; border-radius: 16px; border: 0; font-size: 28px; font-weight: 750; letter-spacing: .16em;
   background: var(--accent); color: var(--accent-ink); box-shadow: 0 10px 36px rgba(255, 181, 71, .22), inset 0 1px 0 rgba(255,255,255,.35);
@@ -321,3 +336,7 @@ button.danger-solid { background: #e5484d; border-color: #e5484d; color: #fff; f
 button.danger-solid:hover { background: #f05a5f; color: #fff; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: scale(.96); } }
+
+.wake { font-size: 12px; color: #c9a25a; margin-top: -6px; }
+.wake:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

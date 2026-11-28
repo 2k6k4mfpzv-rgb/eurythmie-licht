@@ -271,6 +271,7 @@ function relayout() {
   renderMarkers();
 }
 const relayoutSoon = () => requestAnimationFrame(() => requestAnimationFrame(relayout));
+window.addEventListener('orientationchange', () => setTimeout(relayout, 300));
 
 function renderMarkers() {
   const s = sorted();
@@ -291,6 +292,12 @@ function renderMarkers() {
   }
 }
 
+function ensureVisible(c) {
+  const p = pages[c.page - 1];
+  if (!p) return;
+  const y = p.el.offsetTop + c.y * p.sheet.clientHeight;
+  if (y < viewer.scrollTop + 60 || y > viewer.scrollTop + viewer.clientHeight - 60) scrollToCue(c);
+}
 function scrollToCue(c, frac = 0.33) {
   const p = pages[c.page - 1];
   if (!p) return;
@@ -388,7 +395,8 @@ function openEdit(id, focus) {
   selectedId = id;
   openPanel('edit');
   renderMarkers();
-  if (focus) setTimeout(() => $('#panel textarea[data-k="cue"]')?.focus(), 50);
+  setTimeout(() => ensureVisible(c), 260);
+  if (focus) setTimeout(() => $('#panel textarea[data-k="cue"]')?.focus({ preventScroll: true }), 50);
 }
 
 function renderPanel() {
@@ -599,7 +607,7 @@ panel.addEventListener('click', async (e) => {
         renderMarkers();
       }
       break;
-    case 'open': { const x = getCue(b.dataset.id); if (x) { openEdit(x.id); scrollToCue(x); } break; }
+    case 'open': { const x = getCue(b.dataset.id); if (x) { openEdit(x.id); setTimeout(() => scrollToCue(x), 260); } break; }
     case 'move': if (c) startPlacing('move', c.id); break;
     case 'dup': {
       if (!c) break;
@@ -855,7 +863,7 @@ document.addEventListener('visibilitychange', () => {
 function updateWake() {
   const w = $('#wake');
   if (!w) return;
-  w.textContent = show.wake ? '' : 'Auto-Sperre aus?';
+  w.textContent = show.wake ? '' : 'Bildschirm kann ausgehen';
   w.title = show.wake ? '' : 'Dieses Gerät hält den Bildschirm nicht selbst an. Bitte die automatische Sperre in den Geräte-Einstellungen ausschalten.';
 }
 function updateClock() {
@@ -896,13 +904,13 @@ function renderShow() {
     <div class="sbar">
       <span class="rec" id="clock">0:00</span>
       <span class="scount">${done} / ${n}</span>
-      <span class="wake muted" id="wake" style="font-size:12px"></span>
       <span class="grow"></span>
       <button class="ghost${state.settings.red ? ' on' : ''}" data-sact="red" title="Rotlicht"><span class="reddot"></span>Rot</button>
       <button class="ghost${show.script ? ' on' : ''}" data-sact="script" title="Skript ein/aus">${icon('doc')}Skript</button>
       <button data-sact="exit" title="Show beenden">${icon('x')}Beenden</button>
     </div>
     <div class="progress"><i style="width:${n ? (done / n) * 100 : 0}%"></i></div>
+    <div class="wake" id="wake"></div>
     <div class="nextcard">
       ${nxt ? `
         <div class="slabel">Als Nächstes</div>
