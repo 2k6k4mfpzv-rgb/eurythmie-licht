@@ -370,3 +370,21 @@ button.danger-solid:hover { background: #f05a5f; color: #fff; }
 .fd .fv b { color: var(--accent); font-size: 15px; font-weight: 700; }
 .fd.down .fv b { color: var(--text); }
 .fd .fname { font-size: 10.5px; color: var(--text2); text-align: center; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Saallicht (Drehregler) */
+.addrows { display: flex; border-top: 1px solid var(--line); }
+.group > .addrows:first-child { border-top: 0; }
+.addrows .addrow { border-top: 0; flex: 1; }
+.addrows .addrow + .addrow { border-left: 1px solid var(--line); }
+.fid.saal { display: inline-flex; align-items: center; justify-content: center; color: var(--accent); }
+.fid.saal svg.i { width: 18px; height: 18px; }
+.knobfd .dial {
+  position: relative; width: 70px; height: 70px; margin: 8px 0 12px; border-radius: 50%;
+  background: conic-gradient(from 225deg, var(--accent) 0deg calc(var(--p) * 2.7deg), var(--surface3) calc(var(--p) * 2.7deg) 270deg, transparent 270deg);
+}
+.knobfd.down .dial { background: conic-gradient(from 225deg, #8b8b95 0deg calc(var(--p) * 2.7deg), var(--surface3) calc(var(--p) * 2.7deg) 270deg, transparent 270deg); }
+.knobfd .dial::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: radial-gradient(circle at 50% 35%, #f3eee1, #cfc7b3); box-shadow: 0 3px 8px rgba(0,0,0,.6); }
+.knobfd .dial i { position: absolute; left: 50%; top: 50%; width: 3px; height: 24px; margin-left: -1.5px; transform-origin: 50% 0; border-radius: 2px; background: #2a2a2e;
+  transform: rotate(calc(180deg - 135deg + var(--p) * 2.7deg)); }
+.knobfd .dial .from { position: absolute; left: 50%; top: 50%; width: 2px; height: 35px; margin-left: -1px; transform-origin: 50% 0; background: rgba(255,255,255,.4);
+  transform: rotate(calc(180deg - 135deg + var(--f) * 2.7deg)); }

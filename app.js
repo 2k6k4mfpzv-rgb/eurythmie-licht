@@ -28,6 +28,7 @@ const ICONS = {
   print: 'M7 9V3h10v6M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z',
   file: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5',
   doc: 'M5 4h14M5 9h14M5 14h9M5 19h6',
+  knob: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 12V6.5',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24"><path d="${ICONS[n]}"/></svg>`;
 
@@ -178,25 +179,26 @@ function suggestNumber(page, y) {
 
 // ---------- Regler am Pult (M = Speicher, C = Kanal) ----------
 const normF = (s) => String(s || '').toUpperCase().replace(/\s+/g, '').slice(0, 6);
-const faderName = (f) => state.settings.faders.find((x) => normF(x.id) === normF(f))?.name || '';
+const SAAL = 'SAAL'; // Saallicht: eigener Drehregler am Pult
+const faderName = (f) => state.settings.faders.find((x) => normF(x.id) === normF(f))?.name || (normF(f) === SAAL ? 'Saallicht' : '');
 // Wo stand jeder Regler vor diesem Cue? Wie bei echten Pulten: Werte gelten weiter, bis sie geändert werden.
 function trackFrom() {
   const level = {};
   const res = {};
   for (const c of sorted()) {
     const from = {};
-    for (const r of c.faders) if (r.f) from[r.id] = level[r.f] ?? 0;
+    for (const r of c.faders) if (r.f) from[r.id] = level[r.f] ?? (r.f === SAAL ? 100 : 0); // Saallicht ist vor der Show an
     res[c.id] = from;
     for (const r of c.faders) if (r.f) level[r.f] = r.to;
   }
   return res;
 }
-const faderSummary = (c) => c.faders.filter((r) => r.f).map((r) => `${r.f} ${r.to}`).join(' · ');
+const faderSummary = (c) => c.faders.filter((r) => r.f).map((r) => `${r.f === SAAL ? 'Saal' : r.f} ${r.to}`).join(' · ');
 function suggestFader(c) {
   const s = sorted();
   const i = s.findIndex((x) => x.id === c.id);
-  const last = c.faders[c.faders.length - 1];
-  const ref = last || [...s.slice(0, i)].reverse().find((x) => x.faders.length)?.faders.slice(-1)[0];
+  const own = c.faders.filter((r) => r.f !== SAAL);
+  const ref = own[own.length - 1] || [...s.slice(0, i)].reverse().map((x) => x.faders.filter((r) => r.f !== SAAL)).find((l) => l.length)?.slice(-1)[0];
   if (!ref) return 'M1';
   const m = splitNum(ref.f);
   return m ? m.pre + (Math.floor(m.n) + 1) : 'M1';
@@ -483,9 +485,12 @@ function editHTML() {
       ${faderOptions()}
       <div class="group" id="faderRows">
         ${c.faders.map((r) => faderRowHTML(r, tf[r.id] ?? 0)).join('')}
-        <button class="addrow" data-act="addrow">${icon('plus')}Regler hinzufügen</button>
+        <div class="addrows">
+          <button class="addrow" data-act="addrow">${icon('plus')}Regler</button>
+          ${c.faders.some((r) => r.f === SAAL) ? '' : `<button class="addrow" data-act="addsaal">${icon('knob')}Saallicht</button>`}
+        </div>
       </div>
-      <p class="help">Welcher Regler wohin, z. B. M2 auf 80. Den Wert davor rechnet die App selbst aus.</p>
+      <p class="help">Welcher Regler wohin, z. B. M2 auf 80. Saallicht ist der Drehregler (0 = aus, 50 = halb, 100 = an). Den Wert davor rechnet die App selbst aus.</p>
 
       ${S.fields.length ? `<div class="eyebrow">Mehr</div><div class="group">${S.fields.map((f) => f.type === 'long'
         ? `<label class="cell stack"><span class="k">${esc(f.name)}</span><textarea data-f="${f.id}" rows="2" placeholder="–">${esc(c.values[f.id])}</textarea></label>`
@@ -505,8 +510,11 @@ function editHTML() {
 }
 
 function faderRowHTML(r, from) {
-  return `<div class="cell frow" data-row="${r.id}">
-    <input class="fid" data-r="${r.id}" data-p="f" list="faderlist" value="${esc(r.f)}" placeholder="M1" autocapitalize="characters" autocomplete="off" spellcheck="false">
+  const saal = r.f === SAAL;
+  return `<div class="cell frow${saal ? ' saalrow' : ''}" data-row="${r.id}">
+    ${saal
+      ? `<span class="fid saal" title="Saallicht (Drehregler)">${icon('knob')}</span>`
+      : `<input class="fid" data-r="${r.id}" data-p="f" list="faderlist" value="${esc(r.f)}" placeholder="M1" autocapitalize="characters" autocomplete="off" spellcheck="false">`}
     <span class="fn">${esc(faderName(r.f))}</span>
     <input type="range" min="0" max="100" step="5" data-r="${r.id}" data-p="to" value="${r.to}" style="--p:${r.to}%">
     <span class="fval"><span class="muted">${from} →</span> <b>${r.to}</b></span>
@@ -731,6 +739,16 @@ panel.addEventListener('click', async (e) => {
     case 'addrow': {
       if (!c) break;
       c.faders.push({ id: uid(), f: suggestFader(c), to: 100 });
+      save();
+      renderPanel();
+      renderMarkers();
+      break;
+    }
+    case 'addsaal': {
+      if (!c) break;
+      const i = sorted().findIndex((x) => x.id === c.id);
+      // Vorschlag: beim ersten Cue halb (wie „Anfang halbe Halle“), sonst aus
+      c.faders.push({ id: uid(), f: SAAL, to: i === 0 ? 50 : 0 });
       save();
       renderPanel();
       renderMarkers();
@@ -1005,9 +1023,18 @@ function consoleHTML(c, from) {
   const rows = c.faders.filter((r) => r.f);
   if (!rows.length) return '';
   return `<div class="console">${rows.map((r) => {
-    const f0 = from[r.id] ?? 0;
+    const f0 = from[r.id] ?? (r.f === SAAL ? 100 : 0);
     const dir = r.to > f0 ? 'up' : r.to < f0 ? 'down' : 'same';
     const nm = faderName(r.f);
+    if (r.f === SAAL) {
+      const word = (v) => (v === 0 ? 'aus' : v === 100 ? 'an' : v === 50 ? 'halb' : v);
+      return `<div class="fd knobfd ${dir}" title="Saallicht">
+        <div class="dial" style="--p:${r.to};--f:${f0}"><span class="from"></span><i></i></div>
+        <span class="fl">Saal</span>
+        <span class="fv">${word(f0)} → <b>${word(r.to)}</b></span>
+        <span class="fname">Drehregler</span>
+      </div>`;
+    }
     return `<div class="fd ${dir}" title="${esc(nm)}">
       <div class="track" style="--to:${r.to}%;--from:${f0}%"><i></i><span class="from"></span><span class="cap"></span></div>
       <span class="fl">${esc(r.f)}</span>
