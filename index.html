@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Licht">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<title>Licht – Eurythmie</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="nopdf">
+<div id="app">
+  <header id="topbar">
+    <div class="brand">Licht</div>
+    <div class="docname" id="docname"></div>
+    <div class="actions">
+      <button id="btnPlace" class="tool">+ Cue setzen</button>
+      <button id="btnList">Liste</button>
+      <button id="btnSettings">Einstellungen</button>
+      <button id="btnShow" class="primary">Show ▶</button>
+    </div>
+  </header>
+  <div id="hint" class="hidden"><span id="hintText"></span><button id="hintCancel">Abbrechen</button></div>
+  <main id="main">
+    <section id="welcome" class="hidden">
+      <div class="wcard">
+        <h1>Licht fürs Stück</h1>
+        <p class="muted">Dein Skript mit allen Lichtwechseln am Rand. Alles bleibt auf diesem Gerät.</p>
+        <ol>
+          <li>Skript als PDF laden.</li>
+          <li>Auf <b>+ Cue setzen</b> tippen und dann auf die Stelle im Skript, wo das Licht wechselt.</li>
+          <li>Eintragen, was am Pult passiert. Welche Felder es gibt, legst du in den <b>Einstellungen</b> selbst fest.</li>
+          <li>In der Aufführung auf <b>Show ▶</b>: Groß steht, was als Nächstes kommt, mit GO gehst du weiter.</li>
+        </ol>
+        <div class="wbtns">
+          <button class="primary" data-wact="pdf">Skript (PDF) laden</button>
+          <button data-wact="import">Sicherung laden</button>
+        </div>
+        <p class="tip muted">Tipp fürs iPad: In Safari zuerst über <b>Teilen → Zum Home-Bildschirm</b> installieren und die App von dort öffnen. Erst dann das PDF laden, sonst liegt es nur in Safari.</p>
+      </div>
+    </section>
+    <section id="viewer" class="hidden"><div id="pages"></div></section>
+    <aside id="panel" class="hidden"></aside>
+    <aside id="showpanel" class="hidden"></aside>
+  </main>
+</div>
+<div id="print"></div>
+<div id="toast"></div>
+<div id="dimmer"></div>
+<div id="redfilter"></div>
+<input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
+<input type="file" id="importInput" accept="application/json,.json" hidden>
+<script src="vendor/pdf.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
