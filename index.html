@@ -3,46 +3,59 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0c0c0f">
+<meta name="theme-color" content="#0a0a0b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Licht">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
-<title>Licht – Eurythmie</title>
+<title>Licht</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="nopdf">
 <div id="app">
   <header id="topbar">
-    <div class="brand">Licht</div>
-    <div class="docname" id="docname"></div>
+    <div class="brand">
+      <span class="logo"></span>
+      <span class="brand-name">Licht</span>
+      <span class="sep">/</span>
+      <span class="docname" id="docname"></span>
+    </div>
     <div class="actions">
-      <button id="btnPlace" class="tool">+ Cue setzen</button>
-      <button id="btnList">Liste</button>
-      <button id="btnSettings">Einstellungen</button>
-      <button id="btnShow" class="primary">Show ▶</button>
+      <button id="btnList" class="ghost" title="Liste">
+        <svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg><span class="lbl">Liste</span>
+      </button>
+      <button id="btnSettings" class="ghost" title="Einstellungen">
+        <svg class="i" viewBox="0 0 24 24"><path d="M4 20v-6M4 10V4M12 20v-8M12 8V4M20 20v-4M20 12V4M2 14h4M10 8h4M18 16h4"/></svg><span class="lbl">Einstellungen</span>
+      </button>
+      <span class="vsep"></span>
+      <button id="btnPlace" title="Neuen Lichtwechsel ins Skript setzen">
+        <svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl" id="placeLbl">Cue</span>
+      </button>
+      <button id="btnShow" class="primary" title="Show starten">
+        <svg class="i fill" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg>Show
+      </button>
     </div>
   </header>
-  <div id="hint" class="hidden"><span id="hintText"></span><button id="hintCancel">Abbrechen</button></div>
+
   <main id="main">
     <section id="welcome" class="hidden">
       <div class="wcard">
-        <h1>Licht fürs Stück</h1>
-        <p class="muted">Dein Skript mit allen Lichtwechseln am Rand. Alles bleibt auf diesem Gerät.</p>
-        <ol>
-          <li>Skript als PDF laden.</li>
-          <li>Auf <b>+ Cue setzen</b> tippen und dann auf die Stelle im Skript, wo das Licht wechselt.</li>
-          <li>Eintragen, was am Pult passiert. Welche Felder es gibt, legst du in den <b>Einstellungen</b> selbst fest.</li>
-          <li>In der Aufführung auf <b>Show ▶</b>: Groß steht, was als Nächstes kommt, mit GO gehst du weiter.</li>
-        </ol>
+        <div class="wlogo"></div>
+        <h1>Licht</h1>
+        <p class="lead">Dein Skript mit allen Lichtwechseln.<br>Für die Proben und für die Show.</p>
         <div class="wbtns">
-          <button class="primary" data-wact="pdf">Skript (PDF) laden</button>
-          <button data-wact="import">Sicherung laden</button>
+          <button class="primary big" data-wact="pdf">Skript laden (PDF)</button>
+          <button class="big" data-wact="import">Sicherung öffnen</button>
         </div>
-        <p class="tip muted">Tipp fürs iPad: In Safari zuerst über <b>Teilen → Zum Home-Bildschirm</b> installieren und die App von dort öffnen. Erst dann das PDF laden, sonst liegt es nur in Safari.</p>
+        <div class="steps">
+          <div><b>1</b><span>Skript laden</span></div>
+          <div><b>2</b><span>Lichtwechsel an die Stellen setzen</span></div>
+          <div><b>3</b><span>In der Show mit GO weiter</span></div>
+        </div>
+        <p class="tip">iPad: Erst in Safari über <b>Teilen → Zum Home-Bildschirm</b> installieren und dort das Skript laden.</p>
       </div>
     </section>
     <section id="viewer" class="hidden"><div id="pages"></div></section>
@@ -50,6 +63,8 @@
     <aside id="showpanel" class="hidden"></aside>
   </main>
 </div>
+
+<div id="hint" class="hidden"><span id="hintText"></span><button id="hintCancel" class="ghost">Abbrechen</button></div>
 <div id="print"></div>
 <div id="toast"></div>
 <div id="dimmer"></div>

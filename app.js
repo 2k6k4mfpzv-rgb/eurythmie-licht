@@ -13,6 +13,24 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const safeColor = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#ffd9a0');
 const DEFAULT_LIGHT = { color: '#ffd9a0', level: 70 };
 
+// Symbole (Linien-Icons, 24er Raster)
+const ICONS = {
+  x: 'M18 6 6 18M6 6l12 12',
+  move: 'M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11zM12 7.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4',
+  copy: 'M9 9h11v11H9zM5 15V5a1 1 0 0 1 1-1h10',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  plus: 'M12 5v14M5 12h14',
+  chev: 'M9 6l6 6-6 6',
+  back: 'M15 18l-6-6 6-6',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  upload: 'M12 20V9M7 14l5-5 5 5M5 4h14',
+  share: 'M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7M16 7l-4-4-4 4M12 3v12',
+  print: 'M7 9V3h10v6M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z',
+  file: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5',
+  doc: 'M5 4h14M5 9h14M5 14h9M5 19h6',
+};
+const icon = (n) => `<svg class="i" viewBox="0 0 24 24"><path d="${ICONS[n]}"/></svg>`;
+
 let toastTimer;
 function toast(msg) {
   const t = $('#toast');
@@ -241,7 +259,7 @@ function renderMarkers() {
     last[c.page] = top;
     const cls = (!show.on && c.id === selectedId ? ' sel' : '') + (c.id === curId ? ' cur' : '') + (c.id === nextId ? ' next' : '');
     p.margin.insertAdjacentHTML('beforeend',
-      `<button class="marker${cls}" data-id="${c.id}" style="top:${top}px"><i style="background:${brightest(c)}"></i><b>${esc(c.number)}</b><span>${esc(c.cue || c.trigger)}</span></button>`);
+      `<button class="marker${cls}" data-id="${c.id}" style="top:${top}px;--dot:${brightest(c)}"><span class="mk-num">${esc(c.number)}</span><span class="mk-txt">${esc(c.cue || c.trigger)}</span></button>`);
     p.lines.insertAdjacentHTML('beforeend', `<div class="cueline${cls}" style="top:${c.y * 100}%"></div>`);
   }
 }
@@ -262,12 +280,24 @@ function startPlacing(mode, id) {
   document.body.classList.add('placing');
   $('#btnPlace').classList.add('on');
   $('#hintText').textContent = mode === 'new'
-    ? `Tippe im Skript auf die Stelle für den neuen ${T()}.`
-    : `Tippe auf die neue Stelle für ${T()} ${getCue(id)?.number ?? ''}.`;
+    ? 'Tippe auf die Stelle im Skript'
+    : `Neue Stelle für ${T()} ${getCue(id)?.number ?? ''} antippen`;
   $('#hint').classList.remove('hidden');
   if (window.innerWidth <= 1050) closePanel();
 }
+// Vorschau-Linie folgt beim Setzen dem Zeiger
+let ghostEl = null;
+viewer.addEventListener('pointermove', (e) => {
+  if (!placing) return;
+  const sheet = e.target.closest && e.target.closest('.sheet');
+  if (!ghostEl) { ghostEl = document.createElement('div'); ghostEl.className = 'cueline ghost'; }
+  if (!sheet) { ghostEl.remove(); return; }
+  const r = sheet.getBoundingClientRect();
+  sheet.parentElement.querySelector('.lines').appendChild(ghostEl);
+  ghostEl.style.top = clamp((e.clientY - r.top) / r.height, 0, 1) * 100 + '%';
+});
 function stopPlacing() {
+  if (ghostEl) ghostEl.remove();
   placing = null;
   document.body.classList.remove('placing');
   $('#btnPlace').classList.remove('on');
@@ -353,86 +383,122 @@ function editHTML() {
   const c = getCue(selectedId);
   if (!c) return '';
   const S = state.settings;
-  const trig = S.triggers.includes(c.trigger) || !c.trigger ? S.triggers : [...S.triggers, c.trigger];
+  const trig = S.triggers.filter((t) => t.trim());
+  if (c.trigger && !trig.includes(c.trigger)) trig.push(c.trigger);
+  const missing = pages.length && c.page > pages.length;
   return `
-    <div class="phead"><h2>${esc(T())} <input data-k="number" value="${esc(c.number)}" aria-label="Nummer"></h2><button class="close" data-act="close" aria-label="Schließen">×</button></div>
-    <label>Stichwort kommt aus
-      <select data-k="trigger">${trig.map((t) => `<option ${t === c.trigger ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
-    <label>Stichwort: wann genau?
-      <textarea data-k="cue" rows="2" placeholder="z. B. „… und Scrooge öffnet die Tür“ oder „Musik setzt ein“">${esc(c.cue)}</textarea></label>
-    ${S.fields.map((f) => f.type === 'long'
-      ? `<label>${esc(f.name)}<textarea data-f="${f.id}" rows="3">${esc(c.values[f.id])}</textarea></label>`
-      : `<label>${esc(f.name)}<input data-f="${f.id}" ${f.type === 'number' ? 'inputmode="decimal"' : ''} value="${esc(c.values[f.id])}"></label>`).join('')}
-    <h3>Licht (Vorschau)</h3>
-    ${stageHTML(c)}
-    ${S.areas.map((a) => {
-      const L = c.light[a.id] || { color: DEFAULT_LIGHT.color, level: 0 };
-      return `<div class="arearow"><span class="an">${esc(a.name)}</span><input type="color" data-a="${a.id}" data-p="color" value="${safeColor(L.color)}"><input type="range" min="0" max="100" step="5" data-a="${a.id}" data-p="level" value="${L.level}"><span class="val">${L.level} %</span></div>`;
-    }).join('') || '<p class="help">Noch keine Bereiche. In den Einstellungen anlegen.</p>'}
-    <label style="margin-top:14px">Notiz
-      <textarea data-k="note" rows="2" placeholder="z. B. Regie will es hier dunkler">${esc(c.note)}</textarea></label>
-    <div class="row">
-      <button data-act="move">Stelle ändern</button>
-      <button data-act="dup">Duplizieren</button>
-      <button class="danger" data-act="delete">Löschen</button>
+    <div class="phead">
+      <h2><input class="numinput" data-k="number" value="${esc(c.number)}" aria-label="Nummer" style="width:${Math.max(2, c.number.length + 0.6)}ch"><span class="pg${missing ? ' warn' : ''}">${esc(T())} · Seite ${c.page}${missing ? ' fehlt' : ''}</span></h2>
+      <button class="ghost icon" data-act="move" title="Stelle im Skript ändern">${icon('move')}</button>
+      <button class="ghost icon" data-act="dup" title="Duplizieren">${icon('copy')}</button>
+      <button class="ghost icon danger" data-act="delete" title="Löschen">${icon('trash')}</button>
+      <button class="ghost icon" data-act="close" title="Schließen">${icon('x')}</button>
     </div>
-    <div class="meta">Seite ${c.page}${pages.length && c.page > pages.length ? ' (fehlt im PDF!)' : ''} · wird automatisch gespeichert</div>`;
+    <div class="pbody">
+      <div class="eyebrow">Stichwort</div>
+      ${trig.length ? `<div class="chips">${trig.map((t) => `<button class="chip${t === c.trigger ? ' on' : ''}" data-act="trigger" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+      <div class="group"><div class="cell stack"><textarea data-k="cue" rows="2" placeholder="Wann genau? z. B. „Musik setzt ein“">${esc(c.cue)}</textarea></div></div>
+
+      ${S.fields.length ? `<div class="eyebrow">Am Pult</div><div class="group">${S.fields.map((f) => f.type === 'long'
+        ? `<label class="cell stack"><span class="k">${esc(f.name)}</span><textarea data-f="${f.id}" rows="2" placeholder="–">${esc(c.values[f.id])}</textarea></label>`
+        : `<label class="cell"><span class="k">${esc(f.name)}</span><input data-f="${f.id}" ${f.type === 'number' ? 'inputmode="decimal"' : ''} placeholder="–" value="${esc(c.values[f.id])}"></label>`).join('')}</div>` : ''}
+
+      <div class="eyebrow">Licht</div>
+      ${stageHTML(c)}
+      ${S.areas.length ? `<div class="group">${S.areas.map((a) => {
+        const L = c.light[a.id] || { color: DEFAULT_LIGHT.color, level: 0 };
+        return `<div class="cell light"><input type="color" data-a="${a.id}" data-p="color" value="${safeColor(L.color)}" title="Farbe"><span class="an">${esc(a.name)}</span><input type="range" min="0" max="100" step="5" data-a="${a.id}" data-p="level" value="${L.level}" style="--p:${L.level}%;--fill:${safeColor(L.color)}"><span class="val">${L.level}</span></div>`;
+      }).join('')}</div>` : '<p class="help">Lege in den Einstellungen unter „Bühne“ Bereiche an.</p>'}
+
+      <div class="eyebrow">Notiz</div>
+      <div class="group"><div class="cell stack"><textarea data-k="note" rows="2" placeholder="z. B. Regie will es hier dunkler">${esc(c.note)}</textarea></div></div>
+      <div class="saved">Wird automatisch gespeichert</div>
+    </div>`;
 }
 
 function listHTML() {
   const s = sorted();
   return `
-    <div class="phead"><h2>Liste (${s.length})</h2><button class="close" data-act="close" aria-label="Schließen">×</button></div>
-    ${s.length ? `<div class="list">${s.map((c) => `
-      <button class="li" data-act="open" data-id="${c.id}"><b>${esc(c.number)}</b>
-        <span><span class="lt">${esc(c.cue) || '<span class="muted">ohne Stichwort</span>'}</span><span class="lm">Seite ${c.page}${c.trigger ? ' · ' + esc(c.trigger) : ''}</span></span>
-        <i style="background:${brightest(c)}"></i></button>`).join('')}</div>`
-      : `<p class="empty">Noch nichts eingetragen. Tippe oben auf „+ ${esc(T())} setzen“.</p>`}`;
+    <div class="phead"><h2>Alle ${esc(T())}s <span class="count">${s.length}</span></h2><button class="ghost icon" data-act="close" title="Schließen">${icon('x')}</button></div>
+    ${s.length ? `<div class="rows">${s.map((c) => `
+      <button class="rowi${c.id === selectedId ? ' sel' : ''}" data-act="open" data-id="${c.id}">
+        <span class="n">${esc(c.number)}</span>
+        <span><span class="t">${esc(c.cue) || '<span class="muted">Ohne Stichwort</span>'}</span><span class="m">Seite ${c.page}${c.trigger ? ' · ' + esc(c.trigger) : ''}</span></span>
+        <span class="d" style="background:${brightest(c)}"></span>
+      </button>`).join('')}</div>`
+      : `<div class="empty"><b>Noch leer</b>Tippe oben auf „+ ${esc(T())}“ und dann auf die Stelle im Skript.</div>`}`;
 }
 
+let settingsTab = 'felder';
+const demoStage = () => stageHTML({ light: Object.fromEntries(state.settings.areas.map((a) => [a.id, { color: DEFAULT_LIGHT.color, level: 70 }])) });
 function settingsHTML() {
   const S = state.settings;
-  const typeSel = (f) => `<select data-s="ftype" data-id="${f.id}">${[['text', 'Text'], ['number', 'Zahl'], ['long', 'Langer Text']].map(([v, l]) => `<option value="${v}" ${f.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const tabs = [['felder', 'Felder'], ['buehne', 'Bühne'], ['anzeige', 'Anzeige'], ['daten', 'Daten']];
+  let body = '';
+  if (settingsTab === 'felder') {
+    const typeSel = (f) => `<select data-s="ftype" data-id="${f.id}">${[['text', 'Text'], ['number', 'Zahl'], ['long', 'Langer Text']].map(([v, l]) => `<option value="${v}" ${f.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    body = `
+      <div class="eyebrow">Name für einen Lichtwechsel</div>
+      <div class="group"><div class="cell"><input class="l" data-s="term" value="${esc(S.term)}" placeholder="Cue"></div></div>
+      <p class="help">Zum Beispiel Cue, LX oder Stimmung.</p>
+
+      <div class="eyebrow">Felder am Pult</div>
+      <div class="group">
+        ${S.fields.map((f) => `<div class="cell"><input class="l" data-s="fname" data-id="${f.id}" value="${esc(f.name)}" placeholder="Feldname">${typeSel(f)}<button class="ghost icon del" data-act="delfield" data-id="${f.id}" title="Löschen">${icon('x')}</button></div>`).join('')}
+        <button class="addrow" data-act="addfield">${icon('plus')}Feld hinzufügen</button>
+      </div>
+      <p class="help">Was du pro ${esc(T())} notierst, z. B. Speicherplatz, Regler oder Zeit.</p>
+
+      <div class="eyebrow">Woher kommt das Stichwort?</div>
+      <div class="group">
+        ${S.triggers.map((t, i) => `<div class="cell"><input class="l" data-s="trig" data-i="${i}" value="${esc(t)}" placeholder="z. B. Musik"><button class="ghost icon del" data-act="deltrig" data-i="${i}" title="Löschen">${icon('x')}</button></div>`).join('')}
+        <button class="addrow" data-act="addtrig">${icon('plus')}Art hinzufügen</button>
+      </div>`;
+  } else if (settingsTab === 'buehne') {
+    body = `
+      <div class="eyebrow">Vorschau</div>
+      ${demoStage()}
+      <div class="eyebrow">Bereiche</div>
+      <div class="group">
+        ${S.areas.map((a) => `<div class="cell"><input class="l" data-s="aname" data-id="${a.id}" value="${esc(a.name)}" placeholder="Bereich"><button class="ghost icon del" data-act="delarea" data-id="${a.id}" title="Löschen">${icon('x')}</button></div>`).join('')}
+        <button class="addrow" data-act="addarea">${icon('plus')}Bereich hinzufügen</button>
+      </div>
+      <p class="help">Teil die Bühne so auf, wie dein Licht aufgeteilt ist, z. B. Links, Mitte, Rechts. Pro ${esc(T())} stellst du dann Farbe und Helligkeit je Bereich ein.</p>`;
+  } else if (settingsTab === 'anzeige') {
+    body = `
+      <div class="eyebrow">Fürs dunkle Pult</div>
+      <div class="group">
+        <label class="cell"><span class="k">Skript dunkel</span><input type="checkbox" class="switch" data-s="invert" ${S.invertPdf ? 'checked' : ''}></label>
+        <label class="cell"><span class="k">Rotlicht</span><input type="checkbox" class="switch" data-s="red" ${S.red ? 'checked' : ''}></label>
+        <div class="cell light"><span class="an" style="width:auto;flex:none">Abdunkeln</span><input type="range" min="0" max="80" step="5" data-s="dim" value="${S.dim}" style="--p:${(S.dim / 80) * 100}%"><span class="val">${S.dim}</span></div>
+      </div>
+      <p class="help">Rotlicht blendet im Dunkeln am wenigsten. Im Show-Modus lässt es sich auch direkt umschalten.</p>
+      <div class="eyebrow">Bedienung in der Show</div>
+      <p class="help" style="margin-top:0">GO: Leertaste, Pfeil rechts oder ein Bluetooth-Klicker bzw. Fußpedal. Zurück: Pfeil links. Einen Marker im Skript antippen setzt ihn als Nächstes.</p>`;
+  } else {
+    body = `
+      <div class="eyebrow">Sicherung</div>
+      <div class="group">
+        <button class="action" data-act="export">${icon('download')}<span class="grow">Sicherung speichern</span><span class="chev">${icon('chev')}</span></button>
+        ${navigator.share ? `<button class="action" data-act="share">${icon('share')}<span class="grow">Teilen oder AirDrop</span><span class="chev">${icon('chev')}</span></button>` : ''}
+        <button class="action" data-act="import">${icon('upload')}<span class="grow">Sicherung öffnen</span><span class="chev">${icon('chev')}</span></button>
+      </div>
+      <p class="help">Enthält alles inklusive Skript. So kommst du auch vom iPad aufs MacBook.</p>
+      <div class="eyebrow">Skript</div>
+      <div class="group">
+        <button class="action" data-act="print">${icon('print')}<span class="grow">${esc(T())}-Liste drucken</span><span class="chev">${icon('chev')}</span></button>
+        <button class="action" data-act="pdf">${icon('file')}<span class="grow">Anderes PDF laden</span><span class="chev">${icon('chev')}</span></button>
+      </div>
+      <div class="eyebrow">Gefahrenzone</div>
+      <div class="group"><button class="action danger" data-act="reset">${icon('trash')}<span class="grow">Alles löschen</span></button></div>
+      <p class="help">Alle Daten liegen nur auf diesem Gerät. Version 1.1</p>`;
+  }
   return `
-    <div class="phead"><h2>Einstellungen</h2><button class="close" data-act="close" aria-label="Schließen">×</button></div>
-    <p class="help">Richte die App so ein, wie du am Pult arbeitest. Alles lässt sich später ändern.</p>
-
-    <h3>Wie heißt ein Lichtwechsel bei dir?</h3>
-    <input data-s="term" value="${esc(S.term)}" placeholder="Cue">
-
-    <h3>Felder pro ${esc(T())}</h3>
-    <p class="help">Was du pro Lichtwechsel notieren willst, z. B. Speicherplatz, Regler, Zeit.</p>
-    ${S.fields.map((f) => `<div class="srow"><input data-s="fname" data-id="${f.id}" value="${esc(f.name)}">${typeSel(f)}<button data-act="delfield" data-id="${f.id}" aria-label="Feld löschen">×</button></div>`).join('')}
-    <button data-act="addfield">+ Feld</button>
-
-    <h3>Woher kommt das Stichwort?</h3>
-    ${S.triggers.map((t, i) => `<div class="srow"><input data-s="trig" data-i="${i}" value="${esc(t)}"><button data-act="deltrig" data-i="${i}" aria-label="Löschen">×</button></div>`).join('')}
-    <button data-act="addtrig">+ Art</button>
-
-    <h3>Bereiche für die Vorschau</h3>
-    <p class="help">Teile die Bühne so auf, wie dein Licht aufgeteilt ist, z. B. Links / Mitte / Rechts oder Vorne / Hinten.</p>
-    ${S.areas.map((a) => `<div class="srow"><input data-s="aname" data-id="${a.id}" value="${esc(a.name)}"><button data-act="delarea" data-id="${a.id}" aria-label="Bereich löschen">×</button></div>`).join('')}
-    <button data-act="addarea">+ Bereich</button>
-
-    <h3>Fürs dunkle Pult</h3>
-    <label class="check"><input type="checkbox" data-s="invert" ${S.invertPdf ? 'checked' : ''}> Skript dunkel (weiße Schrift auf Schwarz)</label>
-    <label class="check"><input type="checkbox" data-s="red" ${S.red ? 'checked' : ''}> Rotlicht (blendet am wenigsten)</label>
-    <label>Bildschirm abdunkeln
-      <input type="range" min="0" max="80" step="5" data-s="dim" value="${S.dim}"></label>
-
-    <h3>Sichern und drucken</h3>
-    <p class="help">Die Sicherung enthält alles inklusive PDF. Damit kommst du auch vom iPad aufs MacBook.</p>
-    <div class="row" style="margin-top:0">
-      <button data-act="export">Sicherung speichern</button>
-      ${navigator.share ? '<button data-act="share">Teilen / AirDrop</button>' : ''}
-      <button data-act="import">Sicherung laden</button>
-      <button data-act="print">${esc(T())}-Liste drucken</button>
-    </div>
-    <div class="row">
-      <button data-act="pdf">Anderes PDF laden</button>
-      <button class="danger" data-act="reset">Alles löschen</button>
-    </div>
-    <p class="meta">Version 1 · Daten liegen nur auf diesem Gerät.</p>`;
+    <div class="phead"><h2>Einstellungen</h2><button class="ghost icon" data-act="close" title="Schließen">${icon('x')}</button></div>
+    <div class="pbody">
+      <div class="seg">${tabs.map(([k, l]) => `<button class="${k === settingsTab ? 'on' : ''}" data-act="tab" data-tab="${k}">${l}</button>`).join('')}</div>
+      ${body}
+    </div>`;
 }
 
 function onPanelInput(e) {
@@ -440,15 +506,22 @@ function onPanelInput(e) {
   if (panelMode === 'edit') {
     const c = getCue(selectedId);
     if (!c) return;
-    if (t.dataset.k) c[t.dataset.k] = t.value;
+    if (t.dataset.k) {
+      c[t.dataset.k] = t.value;
+      if (t.dataset.k === 'number') t.style.width = Math.max(2, t.value.length + 0.6) + 'ch';
+    }
     else if (t.dataset.f) c.values[t.dataset.f] = t.value;
     else if (t.dataset.a) {
       const L = c.light[t.dataset.a] || (c.light[t.dataset.a] = { color: DEFAULT_LIGHT.color, level: 0 });
-      if (t.dataset.p === 'color') L.color = safeColor(t.value);
-      else {
+      const range = t.parentElement.querySelector('input[type=range]');
+      if (t.dataset.p === 'color') {
+        L.color = safeColor(t.value);
+        if (range) range.style.setProperty('--fill', L.color);
+      } else {
         L.level = clamp(Math.round(Number(t.value)), 0, 100);
+        t.style.setProperty('--p', L.level + '%');
         const v = t.parentElement.querySelector('.val');
-        if (v) v.textContent = L.level + ' %';
+        if (v) v.textContent = L.level;
       }
       const st = $('#panel .stage');
       if (st) st.outerHTML = stageHTML(c);
@@ -468,8 +541,14 @@ function onPanelInput(e) {
       if (a) a.name = t.value;
     } else if (k === 'invert') { S.invertPdf = t.checked; applyDisplay(); }
     else if (k === 'red') { S.red = t.checked; applyDisplay(); }
-    else if (k === 'dim') { S.dim = Number(t.value); applyDisplay(); }
-    else return;
+    else if (k === 'dim') {
+      S.dim = Number(t.value);
+      t.style.setProperty('--p', (S.dim / 80) * 100 + '%');
+      const v = t.parentElement.querySelector('.val');
+      if (v) v.textContent = S.dim;
+      applyDisplay();
+    } else return;
+    if (k === 'aname') { const st = $('#panel .stage'); if (st) st.outerHTML = demoStage(); }
     save();
   }
 }
@@ -484,6 +563,15 @@ panel.addEventListener('click', async (e) => {
   const c = getCue(selectedId);
   switch (act) {
     case 'close': closePanel(); break;
+    case 'tab': settingsTab = b.dataset.tab; renderPanel(); break;
+    case 'trigger':
+      if (c) {
+        c.trigger = c.trigger === b.dataset.v ? '' : b.dataset.v;
+        save();
+        panel.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x.dataset.v === c.trigger));
+        renderMarkers();
+      }
+      break;
     case 'open': { const x = getCue(b.dataset.id); if (x) { openEdit(x.id); scrollToCue(x); } break; }
     case 'move': if (c) startPlacing('move', c.id); break;
     case 'dup': {
@@ -574,7 +662,7 @@ $('#welcome').addEventListener('click', (e) => {
 });
 
 function updateLabels() {
-  $('#btnPlace').textContent = `+ ${T()} setzen`;
+  $('#placeLbl').textContent = T();
 }
 
 function showWelcome() {
@@ -739,7 +827,9 @@ document.addEventListener('visibilitychange', () => {
 
 function updateWake() {
   const w = $('#wake');
-  if (w) w.textContent = show.wake ? 'Bildschirm bleibt an' : 'Auto-Sperre am Gerät ausschalten!';
+  if (!w) return;
+  w.textContent = show.wake ? '' : 'Auto-Sperre aus?';
+  w.title = show.wake ? '' : 'Dieses Gerät hält den Bildschirm nicht selbst an. Bitte die automatische Sperre in den Geräte-Einstellungen ausschalten.';
 }
 function updateClock() {
   const el = $('#clock');
@@ -763,10 +853,10 @@ function jumpTo(id) {
   toast(`${T()} ${getCue(id).number} ist jetzt als Nächstes dran.`);
 }
 
-function fieldsHTML(c) {
-  return state.settings.fields
-    .filter((f) => String(c.values[f.id] ?? '').trim() !== '')
-    .map((f) => `<div class="kv"><span>${esc(f.name)}</span><b>${esc(c.values[f.id])}</b></div>`).join('');
+function specsHTML(c) {
+  const items = state.settings.fields.filter((f) => String(c.values[f.id] ?? '').trim() !== '');
+  if (!items.length) return '';
+  return `<div class="specs">${items.map((f) => `<div class="spec"><span>${esc(f.name)}</span><b>${esc(c.values[f.id])}</b></div>`).join('')}</div>`;
 }
 
 function renderShow() {
@@ -774,36 +864,38 @@ function renderShow() {
   const n = s.length;
   const cur = s[show.idx];
   const nxt = s[show.idx + 1];
+  const done = show.idx + 1;
   showpanel.innerHTML = `
-    <div class="showtop">
-      <span class="clock" id="clock">0:00</span>
-      <span class="wake" id="wake"></span>
+    <div class="sbar">
+      <span class="rec" id="clock">0:00</span>
+      <span class="scount">${done} / ${n}</span>
+      <span class="wake muted" id="wake" style="font-size:12px"></span>
       <span class="grow"></span>
-      <button data-sact="red" class="${state.settings.red ? 'on' : ''}">Rot</button>
-      <button data-sact="script" class="${show.script ? 'on' : ''}">Skript</button>
-      <button data-sact="exit">Beenden</button>
+      <button class="ghost${state.settings.red ? ' on' : ''}" data-sact="red" title="Rotlicht"><span class="reddot"></span>Rot</button>
+      <button class="ghost${show.script ? ' on' : ''}" data-sact="script" title="Skript ein/aus">${icon('doc')}Skript</button>
+      <button class="ghost icon" data-sact="exit" title="Show beenden">${icon('x')}</button>
     </div>
-    <div class="nextbox">
-      <div class="lbl">Als Nächstes${nxt ? ` · ${show.idx + 2} von ${n}` : ''}</div>
+    <div class="progress"><i style="width:${n ? (done / n) * 100 : 0}%"></i></div>
+    <div class="nextcard">
       ${nxt ? `
-        <div class="nexthead"><span class="bignum">${esc(nxt.number)}</span>${nxt.trigger ? `<span class="badge">${esc(nxt.trigger)}</span>` : ''}</div>
-        <div class="cuetext">${esc(nxt.cue) || '<span class="muted">kein Stichwort eingetragen</span>'}</div>
-        ${fieldsHTML(nxt)}
+        <div class="slabel">Als Nächstes</div>
+        <div class="next-top"><span class="next-num">${esc(nxt.number)}</span>${nxt.trigger ? `<span class="tag">${esc(nxt.trigger)}</span>` : ''}</div>
+        <div class="next-cue${nxt.cue ? '' : ' empty-cue'}">${esc(nxt.cue) || 'Kein Stichwort eingetragen'}</div>
+        ${specsHTML(nxt)}
         ${stageHTML(nxt)}
-        ${nxt.note ? `<div class="note">${esc(nxt.note)}</div>` : ''}`
-        : `<div class="cuetext muted">Ende. Das war der letzte ${esc(T())}.</div>`}
+        ${nxt.note ? `<div class="snote">${esc(nxt.note)}</div>` : ''}`
+        : `<div class="end"><b>Ende</b>Alle ${n} ${esc(T())}s sind gefahren.</div>`}
     </div>
-    <div class="nowbox">
-      <div class="lbl">Jetzt</div>
+    <div class="now">
+      <span class="k">Jetzt</span>
       ${cur
-        ? `<div class="nowrow"><b>${esc(T())} ${esc(cur.number)}</b> <span class="muted">${esc(cur.cue)}</span></div>${stageHTML(cur, 'small')}`
-        : `<div class="muted">Noch nichts gefahren.</div>`}
+        ? `<span class="v"><b>${esc(cur.number)}</b>${esc(cur.cue)}</span>${stageHTML(cur, 'small')}`
+        : `<span class="v">Bereit. Leertaste, Pfeil rechts oder Pedal = GO</span>`}
     </div>
-    <div class="showbtns">
-      <button class="back" data-sact="back" ${show.idx < 0 ? 'disabled' : ''}>◀ Zurück</button>
+    <div class="controls">
+      <button class="back" data-sact="back" title="Zurück" ${show.idx < 0 ? 'disabled' : ''}>${icon('back')}</button>
       <button class="go" data-sact="go" ${nxt ? '' : 'disabled'}>GO</button>
-    </div>
-    <div class="keys">GO drücken, sobald du den nächsten ${esc(T())} am Pult gefahren hast · Leertaste oder → = GO, ← = zurück · Marker im Skript antippen = dorthin springen</div>`;
+    </div>`;
   updateClock();
   updateWake();
   renderMarkers();
@@ -824,12 +916,16 @@ showpanel.addEventListener('click', (e) => {
     document.body.classList.toggle('noscript', !show.script);
     b.classList.toggle('on', show.script);
     relayoutSoon();
+    if (show.script) setTimeout(() => { const s = sorted(); const x = s[show.idx + 1] || s[show.idx]; if (x) scrollToCue(x); }, 100);
   } else if (a === 'exit') { if (confirm('Show beenden?')) stopShow(); }
 });
 
 document.addEventListener('keydown', (e) => {
   if (!show.on) {
-    if (e.key === 'Escape' && placing) stopPlacing();
+    if (e.key === 'Escape' && !(e.target.matches && e.target.matches('input, textarea, select'))) {
+      if (placing) stopPlacing();
+      else if (panelMode) closePanel();
+    }
     return;
   }
   if (e.target.matches && e.target.matches('input, textarea, select')) return;
