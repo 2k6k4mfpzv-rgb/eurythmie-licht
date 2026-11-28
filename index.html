@@ -18,6 +18,7 @@
 <div id="app">
   <header id="topbar">
     <div class="brand">
+      <button id="btnHome" class="ghost icon" title="Zum Start"><svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10"/></svg></button>
       <span class="logo"></span>
       <span class="brand-name">Licht</span>
       <span class="sep">/</span>
@@ -46,11 +47,15 @@
       <div class="wcard">
         <div class="wlogo"></div>
         <h1>Licht</h1>
+        <div id="resume" class="resume hidden">
+          <div class="resume-info"><b id="resumeName"></b><span id="resumeMeta"></span></div>
+          <button class="primary big" data-wact="resume">Weiter im Skript</button>
+        </div>
         <p class="lead">Dein Skript mit allen Lichtwechseln.<br>Für die Proben und für die Show.</p>
         <div class="wbtns">
           <button class="primary big" data-wact="pdf">Skript laden (PDF)</button>
           <button class="big" data-wact="import">Sicherung öffnen</button>
-          <button class="big" data-wact="join">Mit Code verbinden</button>
+          <button class="big" id="wJoin" data-wact="join">Mit Code verbinden</button>
         </div>
         <div class="steps">
           <div><b>1</b><span>Skript laden</span></div>
@@ -60,7 +65,9 @@
         <p class="tip">iPad: Erst in Safari über <b>Teilen → Zum Home-Bildschirm</b> installieren und dort das Skript laden.</p>
       </div>
     </section>
-    <section id="viewer" class="hidden"><div id="pages"></div></section>
+    <section id="viewer" class="hidden"><div id="pages"></div>
+      <div id="pagenav" class="hidden"><button id="pagePrev" class="ghost icon" title="Vorherige Seite"><svg class="i" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button><span id="pageLbl">Seite 1</span><button id="pageNext" class="ghost icon" title="Nächste Seite"><svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    </section>
     <aside id="panel" class="hidden"></aside>
     <aside id="showpanel" class="hidden"></aside>
   </main>

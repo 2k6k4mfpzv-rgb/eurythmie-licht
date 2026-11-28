@@ -111,6 +111,7 @@ function defaultState() {
       mCount: 36, // Anzahl M-Regler (gespeicherte Stimmungen)
       cCount: 48, // Anzahl C-Regler (Kanäle)
       invertPdf: false,
+      fitPage: true, // ganze A4-Seite sichtbar
       red: false,
       dim: 0,
     },
@@ -122,6 +123,7 @@ function normalize(s) {
   const d = defaultState();
   if (!s || typeof s !== 'object') return d;
   const st = Object.assign({}, d.settings, s.settings || {});
+  if (typeof st.fitPage !== 'boolean') st.fitPage = true;
   if (!(st.mCount >= 0)) st.mCount = 36;
   if (!(st.cCount >= 0)) st.cCount = 48;
   for (const k of ['triggers', 'fields', 'areas', 'faders']) if (!Array.isArray(st[k])) st[k] = d.settings[k];
@@ -150,6 +152,9 @@ function normalize(s) {
 }
 
 let state = defaultState();
+// Erst speichern, wenn die gespeicherten Daten sicher geladen sind.
+// Sonst könnte ein leerer Anfangszustand beim Wegwechseln die echten Daten überschreiben.
+let stateReady = false;
 let saveTimer;
 function save() {
   clearTimeout(saveTimer);
@@ -157,6 +162,7 @@ function save() {
 }
 function flush() {
   clearTimeout(saveTimer);
+  if (!stateReady) return Promise.resolve();
   const changed = stamp();
   if (changed) scheduleSync();
   return DB.set('state', state).catch((e) => toast('Speichern hat nicht geklappt: ' + e.message));
@@ -296,7 +302,7 @@ async function openPdf(buf) {
     showWelcome();
     return false;
   }
-  document.body.classList.remove('nopdf');
+  document.body.classList.remove('nopdf', 'home');
   $('#welcome').classList.add('hidden');
   viewer.classList.remove('hidden');
   $('#docname').textContent = state.pdfName;
@@ -317,10 +323,24 @@ async function buildPages() {
     el.dataset.page = n;
     el.innerHTML = `<div class="sheet" style="aspect-ratio:${vp.width} / ${vp.height}"><canvas></canvas><span class="pnum">${n}</span></div><div class="margin"></div><div class="lines"></div>`;
     wrap.appendChild(el);
-    pages.push({ num: n, el, sheet: $('.sheet', el), canvas: $('canvas', el), margin: $('.margin', el), lines: $('.lines', el), width: null, busy: false, visible: false });
+    pages.push({ num: n, el, ratio: vp.width / vp.height, sheet: $('.sheet', el), canvas: $('canvas', el), margin: $('.margin', el), lines: $('.lines', el), width: null, busy: false, visible: false });
   }
+  sizePages();
   pages.forEach((p) => io.observe(p.el));
   renderMarkers();
+  updatePageNav();
+}
+
+// „Ganze Seite“: jede Seite so groß, dass sie komplett in den Bildschirm passt
+const MARGIN_W = 136;
+function sizePages() {
+  const fit = state.settings.fitPage;
+  const avail = viewer.clientWidth - 32;
+  const h = viewer.clientHeight - 40;
+  for (const p of pages) {
+    const w = fit && h > 100 ? Math.min(avail, h * p.ratio + MARGIN_W) : Math.min(avail, 1000);
+    p.el.style.width = Math.max(200, Math.floor(w)) + 'px';
+  }
 }
 
 async function renderPage(p) {
@@ -360,8 +380,10 @@ function releasePage(p) {
 let resizeTimer;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(relayout, 200); });
 function relayout() {
+  sizePages();
   pages.forEach((p) => { if (p.visible) renderPage(p); });
   renderMarkers();
+  updatePageNav();
 }
 const relayoutSoon = () => requestAnimationFrame(() => requestAnimationFrame(relayout));
 window.addEventListener('orientationchange', () => setTimeout(relayout, 300));
@@ -386,6 +408,38 @@ function renderMarkers() {
   }
 }
 
+// ---------- Blättern (unabhängig von Cues) ----------
+let curPage = 1;
+let navLockUntil = 0; // während eines Sprungs gilt die Zielseite
+function scrollToPage(n, smooth = false) {
+  const p = pages[clamp(n, 1, pages.length) - 1];
+  if (!p) return;
+  curPage = p.num;
+  navLockUntil = Date.now() + (smooth ? 900 : 150);
+  viewer.scrollTo({ top: Math.max(0, p.el.offsetTop - 16), behavior: smooth ? 'smooth' : 'auto' });
+  updatePageNav();
+}
+const pageNow = () => (Date.now() < navLockUntil ? curPage : currentPage());
+function currentPage() {
+  const y = viewer.scrollTop + viewer.clientHeight * 0.35;
+  let n = 1;
+  for (const p of pages) { if (p.el.offsetTop <= y) n = p.num; else break; }
+  return n;
+}
+function updatePageNav() {
+  const nav = $('#pagenav');
+  if (!nav) return;
+  if (Date.now() >= navLockUntil) curPage = pages.length ? currentPage() : 1;
+  nav.classList.toggle('hidden', !pages.length);
+  $('#pageLbl').textContent = `Seite ${curPage} / ${pages.length}`;
+  $('#pagePrev').disabled = curPage <= 1;
+  $('#pageNext').disabled = curPage >= pages.length;
+}
+let navRaf = 0;
+viewer.addEventListener('scroll', () => { if (!navRaf) navRaf = requestAnimationFrame(() => { navRaf = 0; updatePageNav(); }); }, { passive: true });
+$('#pagePrev').addEventListener('click', (e) => { e.currentTarget.blur(); scrollToPage(pageNow() - 1); });
+$('#pageNext').addEventListener('click', (e) => { e.currentTarget.blur(); scrollToPage(pageNow() + 1); });
+
 function ensureVisible(c) {
   const p = pages[c.page - 1];
   if (!p) return;
@@ -395,6 +449,7 @@ function ensureVisible(c) {
 function scrollToCue(c, frac = 0.33) {
   const p = pages[c.page - 1];
   if (!p) return;
+  if (state.settings.fitPage) { scrollToPage(c.page); return; } // ganze Seite zeigen, auf der der Cue steht
   const top = p.el.offsetTop + c.y * p.sheet.clientHeight - viewer.clientHeight * frac;
   viewer.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
 }
@@ -637,6 +692,7 @@ function settingsHTML() {
     body = `
       <div class="eyebrow">Fürs dunkle Pult</div>
       <div class="group">
+        <label class="cell"><span class="k">Ganze Seite zeigen</span><input type="checkbox" class="switch" data-s="fitpage" ${S.fitPage ? 'checked' : ''}></label>
         <label class="cell"><span class="k">Skript dunkel</span><input type="checkbox" class="switch" data-s="invert" ${S.invertPdf ? 'checked' : ''}></label>
         <label class="cell"><span class="k">Rotlicht</span><input type="checkbox" class="switch" data-s="red" ${S.red ? 'checked' : ''}></label>
         <div class="cell light"><span class="an" style="width:auto;flex:none">Abdunkeln</span><input type="range" min="0" max="80" step="5" data-s="dim" value="${S.dim}" style="--p:${(S.dim / 80) * 100}%"><span class="val">${S.dim}</span></div>
@@ -655,6 +711,8 @@ function settingsHTML() {
         <button class="action" data-act="import">${icon('upload')}<span class="grow">Sicherung öffnen</span><span class="chev">${icon('chev')}</span></button>
       </div>
       <p class="help">Enthält alles inklusive Skript. So kommst du auch vom iPad aufs MacBook.</p>
+      <div class="group" style="margin-top:10px"><button class="action" data-act="restore">${icon('back')}<span class="grow">Stand vom letzten Öffnen zurückholen</span><span class="chev">${icon('chev')}</span></button></div>
+      <p class="help">Falls aus Versehen etwas gelöscht wurde: holt den Stand zurück, wie er beim letzten Start der App war.</p>
       <div class="eyebrow">Skript</div>
       <div class="group">
         <button class="action" data-act="print">${icon('print')}<span class="grow">${esc(T())}-Liste drucken</span><span class="chev">${icon('chev')}</span></button>
@@ -730,7 +788,8 @@ function onPanelInput(e) {
     } else if (k === 'aname') {
       const a = S.areas.find((x) => x.id === t.dataset.id);
       if (a) a.name = t.value;
-    } else if (k === 'invert') { S.invertPdf = t.checked; applyDisplay(); }
+    } else if (k === 'fitpage') { S.fitPage = t.checked; applyDisplay(); relayout(); }
+    else if (k === 'invert') { S.invertPdf = t.checked; applyDisplay(); }
     else if (k === 'red') { S.red = t.checked; applyDisplay(); }
     else if (k === 'dim') {
       S.dim = Number(t.value);
@@ -861,6 +920,29 @@ panel.addEventListener('click', async (e) => {
     case 'pdf':
       if (!state.cues.length || await ask(`Anderes PDF laden? Deine ${T()}s bleiben an denselben Seiten und Stellen. Das passt nur, wenn das neue PDF gleich aufgebaut ist.`, 'PDF wählen')) $('#pdfInput').click();
       break;
+    case 'restore': {
+      const b = await DB.get('state-backup').catch(() => null);
+      if (!b || !b.state) { toast('Es gibt noch keinen gespeicherten Stand.'); break; }
+      const when = new Date(b.at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const n = (b.state.cues || []).length;
+      if (!(await ask(`Stand vom ${when} Uhr mit ${n} Einträgen zurückholen? Was seitdem geändert wurde, wird ersetzt.`, 'Zurückholen', true))) break;
+      const keep = {};
+      LOCAL_ONLY.forEach((k) => { keep[k] = state.settings[k]; });
+      const now = Date.now();
+      state = normalize(b.state);
+      Object.assign(state.settings, keep);
+      state.cues.forEach((c) => { c.u = now; }); // gilt als neueste Änderung, damit der Abgleich ihn übernimmt
+      state.settingsU = now;
+      for (const id of Object.keys(state.deleted)) if (state.cues.some((c) => c.id === id)) delete state.deleted[id];
+      initHashes();
+      await DB.set('state', state);
+      scheduleSync(100);
+      updateLabels();
+      renderMarkers();
+      renderPanel();
+      toast('Stand zurückgeholt.');
+      break;
+    }
     case 'sync-new': syncCreate(); break;
     case 'sync-join': syncJoin(); break;
     case 'sync-now': syncNow(true); break;
@@ -898,8 +980,12 @@ $('#btnShow').addEventListener('click', startShow);
 $('#welcome').addEventListener('click', (e) => {
   const b = e.target.closest('[data-wact]');
   if (!b) return;
-  if (b.dataset.wact === 'pdf') $('#pdfInput').click();
-  else if (b.dataset.wact === 'join') syncJoin();
+  if (b.dataset.wact === 'resume') hideHome();
+  else if (b.dataset.wact === 'pdf') {
+    if (pdfDoc && state.cues.length) {
+      ask(`Anderes Skript laden? Deine ${state.cues.length} ${T()}s bleiben an denselben Seiten und Stellen. Das passt nur, wenn das neue PDF gleich aufgebaut ist.`, 'PDF wählen').then((ok) => { if (ok) $('#pdfInput').click(); });
+    } else $('#pdfInput').click();
+  } else if (b.dataset.wact === 'join') syncJoin();
   else $('#importInput').click();
 });
 
@@ -909,10 +995,34 @@ function updateLabels() {
 
 function showWelcome() {
   document.body.classList.add('nopdf');
+  document.body.classList.remove('home');
   viewer.classList.add('hidden');
   $('#welcome').classList.remove('hidden');
+  $('#resume').classList.add('hidden');
+  $('[data-wact="pdf"]').textContent = 'Skript laden (PDF)';
   $('#docname').textContent = '';
 }
+// Start-Bildschirm, wenn schon ein Skript da ist: weitermachen oder etwas anderes laden
+function showHome() {
+  if (!pdfDoc) return showWelcome();
+  stopPlacing();
+  if (panelMode) closePanel();
+  document.body.classList.add('home');
+  viewer.classList.add('hidden');
+  $('#welcome').classList.remove('hidden');
+  $('#resume').classList.remove('hidden');
+  $('#resumeName').textContent = state.pdfName || 'Skript';
+  $('#resumeMeta').textContent = `${state.cues.length} ${T()}s` + (sync.code ? ` · Sync an (${sync.code})` : ' · nur auf diesem Gerät');
+  $('#wJoin').classList.toggle('hidden', !!sync.code);
+  $('[data-wact="pdf"]').textContent = 'Anderes Skript laden';
+}
+function hideHome() {
+  document.body.classList.remove('home');
+  $('#welcome').classList.add('hidden');
+  viewer.classList.remove('hidden');
+  relayoutSoon();
+}
+$('#btnHome').addEventListener('click', showHome);
 
 $('#pdfInput').addEventListener('change', async (e) => {
   const f = e.target.files[0];
@@ -1025,6 +1135,7 @@ function printList() {
 function applyDisplay() {
   const S = state.settings;
   document.body.classList.toggle('invert', !!S.invertPdf);
+  document.body.classList.toggle('fit', !!S.fitPage);
   $('#redfilter').style.display = S.red ? 'block' : 'none';
   $('#dimmer').style.opacity = String(clamp(Number(S.dim) || 0, 0, 80) / 100);
 }
@@ -1154,7 +1265,7 @@ function renderShow() {
     <div class="nextcard">
       ${nxt ? `
         <div class="slabel">Als Nächstes</div>
-        <div class="next-top"><span class="next-num">${esc(nxt.number)}</span>${nxt.trigger ? `<span class="tag">${esc(nxt.trigger)}</span>` : ''}</div>
+        <div class="next-top"><span class="next-num">${esc(nxt.number)}</span>${nxt.trigger ? `<span class="tag">${esc(nxt.trigger)}</span>` : ''}<span class="tag pgtag">Seite ${nxt.page}${cur && cur.page !== nxt.page ? ' · umblättern' : ''}</span></div>
         <div class="next-cue${nxt.cue ? '' : ' empty-cue'}">${esc(nxt.cue) || 'Kein Stichwort eingetragen'}</div>
         ${consoleHTML(nxt, trackFrom()[nxt.id] || {})}
         ${specsHTML(nxt)}
@@ -1165,7 +1276,7 @@ function renderShow() {
     <div class="now">
       <span class="k">Jetzt</span>
       ${cur
-        ? `<span class="v"><b>${esc(cur.number)}</b>${esc(faderSummary(cur) || cur.cue)}</span>${stageHTML(cur, 'small')}`
+        ? `<span class="v"><b>${esc(cur.number)}</b>${esc(faderSummary(cur) || cur.cue)} <span class="muted">· S. ${cur.page}</span></span>${stageHTML(cur, 'small')}`
         : `<span class="v">Bereit. Leertaste, Pfeil rechts oder Pedal = GO</span>`}
     </div>
     <div class="controls">
@@ -1225,7 +1336,7 @@ let localPdfHash = '';
 let hashes = {}; // letzter bekannter Inhalt pro Cue, um Änderungen zu erkennen
 let settingsHash = '';
 
-const LOCAL_ONLY = ['invertPdf', 'red', 'dim']; // Anzeige ist pro Gerät
+const LOCAL_ONLY = ['invertPdf', 'red', 'dim', 'fitPage']; // Anzeige ist pro Gerät
 const settingsForSync = (s) => { const o = { ...s }; LOCAL_ONLY.forEach((k) => delete o[k]); return o; };
 const cueKey = (c) => JSON.stringify({ ...c, u: 0 });
 
@@ -1334,7 +1445,12 @@ async function syncNow(manual = false) {
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       const r = await rpc('licht_get', { p_code: sync.code });
-      if (!r) { setSyncStatus('err', 'Code nicht gefunden'); toast('Der Sync-Code wurde auf dem Server nicht gefunden.'); return; }
+      if (!r) {
+        clearInterval(sync.poll);
+        setSyncStatus('err', 'Code nicht gefunden');
+        toast('Der Sync-Code wurde auf dem Server nicht gefunden. Einstellungen → Daten → trennen und neu verbinden.');
+        return;
+      }
       stamp();
       const merged = mergeStates(state, r.state || {});
       applyMerged(merged);
@@ -1518,11 +1634,24 @@ function askText(text, placeholder, okLabel) {
 
 // ---------- Start ----------
 (async function init() {
-  try {
-    state = normalize(await DB.get('state'));
-  } catch (e) {
-    console.error(e);
-    toast('Gespeicherte Daten ließen sich nicht lesen.');
+  let loaded = null;
+  for (let i = 0; i < 3 && !stateReady; i++) {
+    try {
+      loaded = await DB.get('state');
+      stateReady = true;
+    } catch (e) {
+      console.error(e);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  if (!stateReady) {
+    // Nichts überschreiben: App zeigt nur einen Hinweis, Daten bleiben unangetastet
+    toast('Gespeicherte Daten ließen sich nicht lesen. Bitte die App neu öffnen, es wird nichts überschrieben.');
+  }
+  state = normalize(loaded);
+  // Sicherheitskopie vom Stand beim Öffnen (Rückweg bei versehentlichem Löschen)
+  if (stateReady && loaded && Array.isArray(loaded.cues) && loaded.cues.length) {
+    DB.set('state-backup', { at: Date.now(), state: loaded }).catch(() => {});
   }
   updateLabels();
   applyDisplay();

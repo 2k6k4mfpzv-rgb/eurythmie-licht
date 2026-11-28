@@ -64,3 +64,36 @@ revoke all on function public.licht_create(text), public.licht_get(text), public
   public.licht_get_pdf(text), public.licht_put_pdf(text, text, text, text) from public;
 grant execute on function public.licht_create(text), public.licht_get(text), public.licht_put_state(text, jsonb, integer),
   public.licht_get_pdf(text), public.licht_put_pdf(text, text, text, text) to anon, authenticated;
+
+-- Verlauf als zusätzliche Sicherung (seit 28.11.2026):
+-- Vor jeder Änderung wird der alte Stand gemerkt, höchstens alle 10 Minuten einer,
+-- die letzten 300 pro Code bleiben. Nicht über die App erreichbar, nur zum Wiederherstellen.
+create table if not exists public.licht_verlauf (
+  id         bigint generated always as identity primary key,
+  code       text not null,
+  state      jsonb not null,
+  version    integer,
+  created_at timestamptz not null default now()
+);
+create index if not exists licht_verlauf_code_idx on public.licht_verlauf (code, created_at desc);
+alter table public.licht_verlauf enable row level security;
+
+create or replace function public.licht_verlauf_merken()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if old.state is distinct from new.state and old.state <> '{}'::jsonb and not exists (
+    select 1 from public.licht_verlauf
+     where code = old.code and created_at > now() - interval '10 minutes'
+  ) then
+    insert into public.licht_verlauf (code, state, version) values (old.code, old.state, old.version);
+    delete from public.licht_verlauf
+     where code = old.code and id not in (
+       select id from public.licht_verlauf where code = old.code order by created_at desc limit 300);
+  end if;
+  return new;
+end $$;
+revoke all on function public.licht_verlauf_merken() from public, anon, authenticated;
+
+drop trigger if exists licht_verlauf_trigger on public.licht_projekte;
+create trigger licht_verlauf_trigger before update on public.licht_projekte
+  for each row execute function public.licht_verlauf_merken();
