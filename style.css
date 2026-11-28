@@ -388,3 +388,24 @@ button.danger-solid:hover { background: #f05a5f; color: #fff; }
   transform: rotate(calc(180deg - 135deg + var(--p) * 2.7deg)); }
 .knobfd .dial .from { position: absolute; left: 50%; top: 50%; width: 2px; height: 35px; margin-left: -1px; transform-origin: 50% 0; background: rgba(255,255,255,.4);
   transform: rotate(calc(180deg - 135deg + var(--f) * 2.7deg)); }
+
+/* Regler-Auswahl */
+.pickbtn { height: 30px !important; font-size: 14px; color: var(--text); border: 1px solid var(--line2) !important; cursor: pointer; }
+.pickbtn:hover { border-color: rgba(255, 181, 71, .6) !important; color: var(--accent); }
+.dlg.picker { width: min(600px, 100%); max-height: 86vh; display: flex; flex-direction: column; padding: 16px; gap: 12px; }
+.pk-head { display: flex; align-items: center; justify-content: space-between; }
+.pk-head b { font-size: 16px; }
+.pk-seg { flex: none; }
+.pk-body { overflow: auto; min-height: 0; margin: 0 -4px; padding: 0 4px; }
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+.pk { height: auto; min-height: 50px; padding: 6px 4px; flex-direction: column; gap: 1px; border-radius: 9px; background: var(--bg2); }
+.pk b { font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; }
+.pk span { font-size: 10.5px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.pk.named { background: var(--surface3); }
+.pk.on { background: var(--accent); border-color: var(--accent); }
+.pk.on b, .pk.on span { color: var(--accent-ink); }
+.pk-type { display: flex; gap: 8px; flex: none; }
+.pk-type .input { flex: 1; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; height: 40px; text-transform: uppercase; }
+.pk-type .input:focus { border-color: rgba(255, 181, 71, .6); }
+.pk-type button { height: 40px; }
+.pk-type .input::placeholder { text-transform: none; }

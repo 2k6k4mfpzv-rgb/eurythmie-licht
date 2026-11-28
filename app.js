@@ -107,6 +107,8 @@ function defaultState() {
       ],
       areas: [{ id: uid(), name: 'Bühne' }],
       faders: [], // Namen für Regler, z. B. { id: 'M1', name: 'Grundlicht warm' }
+      mCount: 36, // Anzahl M-Regler (gespeicherte Stimmungen)
+      cCount: 48, // Anzahl C-Regler (Kanäle)
       invertPdf: false,
       red: false,
       dim: 0,
@@ -119,6 +121,8 @@ function normalize(s) {
   const d = defaultState();
   if (!s || typeof s !== 'object') return d;
   const st = Object.assign({}, d.settings, s.settings || {});
+  if (!(st.mCount >= 0)) st.mCount = 36;
+  if (!(st.cCount >= 0)) st.cCount = 48;
   for (const k of ['triggers', 'fields', 'areas', 'faders']) if (!Array.isArray(st[k])) st[k] = d.settings[k];
   const cues = Array.isArray(s.cues) ? s.cues : [];
   return {
@@ -203,12 +207,52 @@ function suggestFader(c) {
   const m = splitNum(ref.f);
   return m ? m.pre + (Math.floor(m.n) + 1) : 'M1';
 }
-function faderOptions() {
-  const names = state.settings.faders;
-  const ids = [];
-  for (let i = 1; i <= 36; i++) ids.push('M' + i);
-  for (let i = 1; i <= 48; i++) ids.push('C' + i);
-  return `<datalist id="faderlist">${ids.map((id) => `<option value="${id}">${esc(faderName(id))}</option>`).join('')}${names.filter((n) => !ids.includes(normF(n.id))).map((n) => `<option value="${esc(normF(n.id))}">${esc(n.name)}</option>`).join('')}</datalist>`;
+// Eigene Regler-Auswahl: Raster mit allen M- und C-Reglern wie am Pult, dazu Eintippen
+function openPicker(current, onPick) {
+  const S = state.settings;
+  const cur = normF(current);
+  let tab = cur.startsWith('C') ? 'C' : 'M';
+  const wrap = document.createElement('div');
+  wrap.className = 'dlg-wrap';
+  const count = (k) => clamp(parseInt(k === 'M' ? S.mCount : S.cCount, 10) || 0, 0, 200);
+  const grid = () => {
+    const n = count(tab);
+    if (!n) return `<p class="help">Keine ${tab}-Regler eingestellt. Anzahl unter Einstellungen → Pult.</p>`;
+    let h = '';
+    for (let i = 1; i <= n; i++) {
+      const id = tab + i;
+      const nm = faderName(id);
+      h += `<button class="pk${id === cur ? ' on' : ''}${nm ? ' named' : ''}" data-pick="${id}"><b>${id}</b>${nm ? `<span>${esc(nm)}</span>` : ''}</button>`;
+    }
+    return `<div class="pgrid">${h}</div>`;
+  };
+  const render = () => {
+    wrap.innerHTML = `<div class="dlg picker" role="dialog" aria-modal="true">
+      <div class="pk-head"><b>Regler wählen</b><button class="ghost icon" data-close title="Schließen">${icon('x')}</button></div>
+      <div class="seg pk-seg">
+        <button class="${tab === 'M' ? 'on' : ''}" data-tab="M">M · Speicher</button>
+        <button class="${tab === 'C' ? 'on' : ''}" data-tab="C">C · Kanäle</button>
+      </div>
+      <div class="pk-body">${grid()}</div>
+      <form class="pk-type"><input class="input" name="v" placeholder="Oder eintippen, z. B. M12" value="" autocapitalize="characters" autocomplete="off" spellcheck="false"><button class="primary" type="submit">Nehmen</button></form>
+    </div>`;
+  };
+  const close = () => { document.removeEventListener('keydown', onKey, true); wrap.remove(); };
+  const pick = (v) => { const f = normF(v); if (!f) return; close(); onPick(f); };
+  const onKey = (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap || e.target.closest('[data-close]')) return close();
+    const tb = e.target.closest('[data-tab]');
+    if (tb) { tab = tb.dataset.tab; render(); return; }
+    const pb = e.target.closest('[data-pick]');
+    if (pb) pick(pb.dataset.pick);
+  });
+  wrap.addEventListener('submit', (e) => { e.preventDefault(); pick(e.target.v.value); });
+  render();
+  document.addEventListener('keydown', onKey, true);
+  document.body.appendChild(wrap);
+  // ausgewählten Regler sichtbar machen
+  setTimeout(() => wrap.querySelector('.pk.on')?.scrollIntoView({ block: 'center' }), 0);
 }
 
 function brightest(c) {
@@ -482,7 +526,6 @@ function editHTML() {
       <div class="group"><div class="cell stack"><textarea data-k="cue" rows="2" placeholder="Wann genau? z. B. „Musik setzt ein“">${esc(c.cue)}</textarea></div></div>
 
       <div class="eyebrow">Regler am Pult</div>
-      ${faderOptions()}
       <div class="group" id="faderRows">
         ${c.faders.map((r) => faderRowHTML(r, tf[r.id] ?? 0)).join('')}
         <div class="addrows">
@@ -514,7 +557,7 @@ function faderRowHTML(r, from) {
   return `<div class="cell frow${saal ? ' saalrow' : ''}" data-row="${r.id}">
     ${saal
       ? `<span class="fid saal" title="Saallicht (Drehregler)">${icon('knob')}</span>`
-      : `<input class="fid" data-r="${r.id}" data-p="f" list="faderlist" value="${esc(r.f)}" placeholder="M1" autocapitalize="characters" autocomplete="off" spellcheck="false">`}
+      : `<button class="fid pickbtn" data-act="pick" data-id="${r.id}" title="Regler wählen">${esc(r.f) || '–'}</button>`}
     <span class="fn">${esc(faderName(r.f))}</span>
     <input type="range" min="0" max="100" step="5" data-r="${r.id}" data-p="to" value="${r.to}" style="--p:${r.to}%">
     <span class="fval"><span class="muted">${from} →</span> <b>${r.to}</b></span>
@@ -567,7 +610,13 @@ function settingsHTML() {
         ${S.faders.map((f, i) => `<div class="cell"><input class="fid" data-s="fdid" data-i="${i}" value="${esc(f.id)}" placeholder="M1" autocapitalize="characters" spellcheck="false"><input class="l" data-s="fdname" data-i="${i}" value="${esc(f.name)}" placeholder="z. B. Grundlicht warm"><button class="ghost icon del" data-act="delfd" data-i="${i}" title="Löschen">${icon('x')}</button></div>`).join('')}
         <button class="addrow" data-act="addfd">${icon('plus')}Name hinzufügen</button>
       </div>
-      <p class="help">M1 bis M36 sind die gespeicherten Stimmungen, C sind einzelne Kanäle. Gib ihnen Namen wie auf deinem Klebeband, dann stehen sie überall dabei, auch in der Show.</p>`;
+      <p class="help">M sind die gespeicherten Stimmungen, C die einzelnen Kanäle. Gib ihnen Namen wie auf deinem Klebeband, dann stehen sie überall dabei, auch in der Show.</p>
+      <div class="eyebrow">Wie viele Regler hat das Pult?</div>
+      <div class="group">
+        <label class="cell"><span class="k">M-Regler (Speicher)</span><input data-s="mcount" inputmode="numeric" value="${esc(S.mCount)}"></label>
+        <label class="cell"><span class="k">C-Regler (Kanäle)</span><input data-s="ccount" inputmode="numeric" value="${esc(S.cCount)}"></label>
+      </div>
+      <p class="help">So viele erscheinen in der Auswahl, wenn du einen Regler antippst.</p>`;
   } else if (settingsTab === 'buehne') {
     body = `
       <div class="eyebrow">Vorschau</div>
@@ -665,6 +714,8 @@ function onPanelInput(e) {
     else if (k === 'fname' || k === 'ftype') {
       const f = S.fields.find((x) => x.id === t.dataset.id);
       if (f) f[k === 'fname' ? 'name' : 'type'] = t.value;
+    } else if (k === 'mcount' || k === 'ccount') {
+      S[k === 'mcount' ? 'mCount' : 'cCount'] = clamp(parseInt(t.value, 10) || 0, 0, 200);
     } else if (k === 'fdid' || k === 'fdname') {
       const f = S.faders[Number(t.dataset.i)];
       if (f) { if (k === 'fdid') { f.id = normF(t.value); } else f.name = t.value; }
@@ -738,10 +789,17 @@ panel.addEventListener('click', async (e) => {
     case 'delfd': S.faders.splice(Number(b.dataset.i), 1); save(); renderPanel(); break;
     case 'addrow': {
       if (!c) break;
-      c.faders.push({ id: uid(), f: suggestFader(c), to: 100 });
+      const r = { id: uid(), f: suggestFader(c), to: 100 };
+      c.faders.push(r);
       save();
       renderPanel();
       renderMarkers();
+      openPicker(r.f, (f) => { r.f = f; save(); renderPanel(); renderMarkers(); });
+      break;
+    }
+    case 'pick': {
+      const r = c && c.faders.find((x) => x.id === b.dataset.id);
+      if (r) openPicker(r.f, (f) => { r.f = f; save(); renderPanel(); renderMarkers(); });
       break;
     }
     case 'addsaal': {
