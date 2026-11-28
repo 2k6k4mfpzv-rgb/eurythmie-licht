@@ -28,6 +28,7 @@ const ICONS = {
   print: 'M7 9V3h10v6M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z',
   file: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5',
   doc: 'M5 4h14M5 9h14M5 14h9M5 19h6',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   knob: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 12V6.5',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24"><path d="${ICONS[n]}"/></svg>`;
@@ -141,7 +142,10 @@ function normalize(s) {
       faders: Array.isArray(c.faders) ? c.faders.map((r) => ({ id: r.id || uid(), f: normF(r.f), to: clamp(Math.round(Number(r.to) || 0), 0, 100) })) : [],
       light: c.light && typeof c.light === 'object' ? c.light : {},
       note: String(c.note || ''),
+      u: Number(c.u) || 0, // zuletzt geändert (für den Abgleich zwischen Geräten)
     })),
+    settingsU: Number(s.settingsU) || 0,
+    deleted: s.deleted && typeof s.deleted === 'object' ? s.deleted : {}, // gelöschte Cues (id → Zeit), damit sie nicht zurückkommen
   };
 }
 
@@ -153,6 +157,8 @@ function save() {
 }
 function flush() {
   clearTimeout(saveTimer);
+  const changed = stamp();
+  if (changed) scheduleSync();
   return DB.set('state', state).catch((e) => toast('Speichern hat nicht geklappt: ' + e.message));
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
@@ -640,6 +646,8 @@ function settingsHTML() {
       <p class="help" style="margin-top:0">GO: Leertaste, Pfeil rechts oder ein Bluetooth-Klicker bzw. Fußpedal. Zurück: Pfeil links. Einen Marker im Skript antippen setzt ihn als Nächstes.</p>`;
   } else {
     body = `
+      <div class="eyebrow">Geräte verbinden</div>
+      ${syncSettingsHTML()}
       <div class="eyebrow">Sicherung</div>
       <div class="group">
         <button class="action" data-act="export">${icon('download')}<span class="grow">Sicherung speichern</span><span class="chev">${icon('chev')}</span></button>
@@ -853,10 +861,21 @@ panel.addEventListener('click', async (e) => {
     case 'pdf':
       if (!state.cues.length || await ask(`Anderes PDF laden? Deine ${T()}s bleiben an denselben Seiten und Stellen. Das passt nur, wenn das neue PDF gleich aufgebaut ist.`, 'PDF wählen')) $('#pdfInput').click();
       break;
+    case 'sync-new': syncCreate(); break;
+    case 'sync-join': syncJoin(); break;
+    case 'sync-now': syncNow(true); break;
+    case 'sync-copy':
+      try { await navigator.clipboard.writeText(sync.code); toast('Code kopiert.'); } catch { toast('Code: ' + sync.code); }
+      break;
+    case 'sync-off':
+      if (await ask('Dieses Gerät vom Projekt trennen? Deine Daten bleiben hier und auf dem anderen Gerät erhalten.', 'Trennen')) { await syncDisconnect(); renderPanel(); }
+      break;
     case 'reset':
       if (await ask('Wirklich alles löschen, inklusive Skript? Ohne Sicherung ist das weg.', 'Weiter', true) && await ask('Ganz sicher? Das lässt sich nicht rückgängig machen.', 'Alles löschen', true)) {
         await DB.del('pdf');
+        await syncDisconnect(true);
         state = defaultState();
+        initHashes();
         await flush();
         closePanel();
         pdfDoc = null;
@@ -880,6 +899,7 @@ $('#welcome').addEventListener('click', (e) => {
   const b = e.target.closest('[data-wact]');
   if (!b) return;
   if (b.dataset.wact === 'pdf') $('#pdfInput').click();
+  else if (b.dataset.wact === 'join') syncJoin();
   else $('#importInput').click();
 });
 
@@ -904,6 +924,8 @@ $('#pdfInput').addEventListener('change', async (e) => {
   if (await openPdf(buf)) {
     await DB.set('pdf', buf);
     await flush();
+    localPdfHash = await sha256(buf);
+    scheduleSync(100);
     toast('Skript geladen.');
   } else {
     state.pdfName = prevName;
@@ -965,6 +987,7 @@ $('#importInput').addEventListener('change', async (e) => {
   if (!data || data.app !== 'eurythmie-licht') return toast('Das ist keine Sicherung aus dieser App.');
   if (state.cues.length && !(await ask('Sicherung öffnen? Das ersetzt alles, was gerade auf diesem Gerät ist.', 'Ersetzen', true))) return;
   state = normalize(data.state);
+  hashes = {}; // alles gilt als neu und wird beim nächsten Abgleich hochgeladen
   updateLabels();
   applyDisplay();
   closePanel();
@@ -1016,6 +1039,7 @@ function startShow() {
   if (panelMode) closePanel();
   show.on = true;
   show.idx = -1;
+  show.curId = null;
   show.start = Date.now();
   document.body.classList.add('showing');
   document.body.classList.toggle('noscript', !show.script);
@@ -1067,12 +1091,14 @@ function go(d) {
   if (now - show.lastGo < 350) return; // gegen versehentliches Doppeltippen
   show.lastGo = now;
   show.idx = clamp(show.idx + d, -1, sorted().length - 1);
+  show.curId = sorted()[show.idx]?.id || null;
   renderShow();
 }
 function jumpTo(id) {
   const i = sorted().findIndex((c) => c.id === id);
   if (i < 0) return;
   show.idx = i - 1;
+  show.curId = sorted()[show.idx]?.id || null;
   renderShow();
   toast(`${T()} ${getCue(id).number} ist jetzt als Nächstes dran.`);
 }
@@ -1189,6 +1215,305 @@ document.addEventListener('keydown', (e) => {
   else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); go(-1); }
 });
 
+// ---------- Abgleich zwischen Geräten (Sync mit Code) ----------
+// Erst lokal: Die App läuft immer mit den Daten auf dem Gerät. Ist ein Code verbunden,
+// gleicht sie im Hintergrund mit dem Server ab (Supabase), sobald Internet da ist.
+const SB_URL = 'https://svqaezlvjxkbjwkuykyc.supabase.co';
+const SB_KEY = 'sb_publishable_jmEoglUBlYXbjqaZbHv1XQ_57yxx39h'; // öffentlicher Schlüssel, darf im Code stehen
+const sync = { code: '', version: 0, pdfHash: '', last: 0, status: 'off', busy: false, timer: null, poll: null };
+let localPdfHash = '';
+let hashes = {}; // letzter bekannter Inhalt pro Cue, um Änderungen zu erkennen
+let settingsHash = '';
+
+const LOCAL_ONLY = ['invertPdf', 'red', 'dim']; // Anzeige ist pro Gerät
+const settingsForSync = (s) => { const o = { ...s }; LOCAL_ONLY.forEach((k) => delete o[k]); return o; };
+const cueKey = (c) => JSON.stringify({ ...c, u: 0 });
+
+function initHashes() {
+  hashes = {};
+  for (const c of state.cues) hashes[c.id] = cueKey(c);
+  settingsHash = JSON.stringify(settingsForSync(state.settings));
+}
+// Merkt sich, was sich seit dem letzten Mal geändert hat (Zeitstempel pro Cue)
+function stamp() {
+  const now = Date.now();
+  let changed = false;
+  const seen = new Set();
+  for (const c of state.cues) {
+    seen.add(c.id);
+    const k = cueKey(c);
+    if (hashes[c.id] !== k) { c.u = now; hashes[c.id] = k; changed = true; }
+  }
+  for (const id of Object.keys(hashes)) {
+    if (!seen.has(id)) { state.deleted[id] = now; delete hashes[id]; changed = true; }
+  }
+  const sh = JSON.stringify(settingsForSync(state.settings));
+  if (sh !== settingsHash) { state.settingsU = now; settingsHash = sh; changed = true; }
+  return changed;
+}
+
+// Zwei Stände zusammenführen: pro Cue gewinnt die neuere Änderung
+function mergeStates(L, R) {
+  R = normalize(R);
+  const del = { ...R.deleted };
+  for (const [id, ts] of Object.entries(L.deleted)) del[id] = Math.max(del[id] || 0, ts);
+  const byId = {};
+  for (const c of R.cues) byId[c.id] = c;
+  for (const c of L.cues) if (!byId[c.id] || (c.u || 0) >= (byId[c.id].u || 0)) byId[c.id] = c;
+  const cues = Object.values(byId).filter((c) => !(del[c.id] >= (c.u || 0)));
+  const old = Date.now() - 60 * 864e5; // Lösch-Merker nach 60 Tagen vergessen
+  for (const id of Object.keys(del)) if (del[id] < old) delete del[id];
+  const useR = R.settingsU > L.settingsU;
+  const settings = useR ? { ...R.settings } : { ...L.settings };
+  LOCAL_ONLY.forEach((k) => { settings[k] = L.settings[k]; });
+  return {
+    version: 1,
+    pdfName: L.pdfName || R.pdfName,
+    settings,
+    settingsU: Math.max(L.settingsU, R.settingsU),
+    cues,
+    deleted: del,
+  };
+}
+const forServer = (s) => ({ ...s, settings: settingsForSync(s.settings) });
+// Inhalt vergleichen, egal in welcher Reihenfolge die Daten stehen
+function canon(v) {
+  if (Array.isArray(v)) return v.map(canon);
+  if (v && typeof v === 'object') return Object.keys(v).sort().reduce((o, k) => { o[k] = canon(v[k]); return o; }, {});
+  return v;
+}
+const sameState = (a, b) => {
+  const f = (s) => { const x = forServer(s); return JSON.stringify(canon({ ...x, cues: x.cues.slice().sort((p, q) => (p.id < q.id ? -1 : 1)) })); };
+  return f(a) === f(b);
+};
+
+async function rpc(fn, args) {
+  const headers = { apikey: SB_KEY, 'Content-Type': 'application/json' };
+  if (!SB_KEY.startsWith('sb_')) headers.Authorization = 'Bearer ' + SB_KEY;
+  const r = await fetch(`${SB_URL}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(args) });
+  if (!r.ok) throw new Error('Server antwortet nicht (' + r.status + ')');
+  const txt = await r.text();
+  return txt ? JSON.parse(txt) : null;
+}
+async function sha256(buf) {
+  if (!buf || !crypto.subtle) return '';
+  const h = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const saveSync = () => DB.set('sync', { code: sync.code, version: sync.version, pdfHash: sync.pdfHash, last: sync.last }).catch(() => {});
+
+function setSyncStatus(st, msg) {
+  sync.status = st;
+  const d = $('#syncdot');
+  if (d) {
+    d.className = 'syncdot ' + st;
+    d.title = msg || { ok: 'Abgeglichen', busy: 'Gleicht ab …', off: '', err: 'Nicht abgeglichen' }[st] || '';
+  }
+  const s = $('#syncstate');
+  if (s) s.textContent = syncStateText();
+}
+function syncStateText() {
+  if (sync.status === 'busy') return 'Gleicht ab …';
+  if (sync.status === 'err') return navigator.onLine ? 'Abgleich hat nicht geklappt, nächster Versuch gleich' : 'Offline. Änderungen werden später abgeglichen';
+  if (!sync.last) return 'Noch nicht abgeglichen';
+  return 'Abgeglichen um ' + new Date(sync.last).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+}
+
+function scheduleSync(ms = 1500) {
+  if (!sync.code) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(() => syncNow(), ms);
+}
+
+// Kern: holen, zusammenführen, zurückschreiben, Skript abgleichen
+async function syncNow(manual = false) {
+  if (!sync.code || sync.busy) return;
+  if (!navigator.onLine) { setSyncStatus('err'); return; }
+  sync.busy = true;
+  setSyncStatus('busy');
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const r = await rpc('licht_get', { p_code: sync.code });
+      if (!r) { setSyncStatus('err', 'Code nicht gefunden'); toast('Der Sync-Code wurde auf dem Server nicht gefunden.'); return; }
+      stamp();
+      const merged = mergeStates(state, r.state || {});
+      applyMerged(merged);
+      let ok = true;
+      if (!r.state || !r.state.settings || !sameState(merged, normalize(r.state))) {
+        const v = await rpc('licht_put_state', { p_code: sync.code, p_state: forServer(merged), p_version: r.version });
+        if (v == null) { ok = false; continue; } // jemand anderes war schneller → nochmal holen
+        sync.version = v;
+      } else sync.version = r.version;
+      if (ok) {
+        await syncPdf(r);
+        break;
+      }
+    }
+    sync.last = Date.now();
+    await saveSync();
+    setSyncStatus('ok');
+    if (manual) toast('Abgeglichen.');
+  } catch (e) {
+    console.error(e);
+    setSyncStatus('err');
+    if (manual) toast(e.message);
+  } finally {
+    sync.busy = false;
+  }
+}
+
+async function syncPdf(r) {
+  const remote = r.pdf_hash || '';
+  if (localPdfHash && localPdfHash !== sync.pdfHash && localPdfHash !== remote) {
+    // Skript wurde hier geändert → hochladen
+    const buf = await DB.get('pdf');
+    const b64 = await blobToBase64(new Blob([buf], { type: 'application/pdf' }));
+    await rpc('licht_put_pdf', { p_code: sync.code, p_name: state.pdfName || 'Skript.pdf', p_hash: localPdfHash, p_b64: b64 });
+    sync.pdfHash = localPdfHash;
+  } else if (remote && remote !== localPdfHash) {
+    // Skript kam vom anderen Gerät → herunterladen
+    const b64 = await rpc('licht_get_pdf', { p_code: sync.code });
+    if (!b64) return;
+    const buf = await (await fetch('data:application/pdf;base64,' + b64)).arrayBuffer();
+    await DB.set('pdf', buf);
+    localPdfHash = remote;
+    sync.pdfHash = remote;
+    if (r.pdf_name) state.pdfName = r.pdf_name;
+    await DB.set('state', state);
+    await openPdf(buf);
+    toast('Skript vom anderen Gerät übernommen.');
+  } else {
+    sync.pdfHash = remote || sync.pdfHash;
+  }
+}
+
+// Ergebnis anzeigen, ohne beim Tippen zu stören
+function applyMerged(merged) {
+  const same = sameState(state, merged) && state.pdfName === merged.pdfName;
+  state = merged;
+  initHashes();
+  if (same) return;
+  DB.set('state', state).catch(() => {});
+  updateLabels();
+  renderMarkers();
+  const typing = panel.contains(document.activeElement) && document.activeElement.matches('input, textarea');
+  if (panelMode === 'edit' && !getCue(selectedId)) closePanel();
+  else if (panelMode && !typing) renderPanel();
+  if (show.on) {
+    const i = show.curId ? sorted().findIndex((c) => c.id === show.curId) : -1;
+    show.idx = i;
+    renderShow();
+  }
+}
+
+function makeCode() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const r = new Uint32Array(8);
+  crypto.getRandomValues(r);
+  const s = [...r].map((x) => abc[x % abc.length]).join('');
+  return s.slice(0, 4) + '-' + s.slice(4);
+}
+const normCode = (s) => { const x = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return x.length === 8 ? x.slice(0, 4) + '-' + x.slice(4) : ''; };
+
+async function syncCreate() {
+  if (!navigator.onLine) return toast('Dafür braucht es kurz Internet.');
+  try {
+    let code = '';
+    for (let i = 0; i < 5 && !code; i++) {
+      const c = makeCode();
+      if (await rpc('licht_create', { p_code: c })) code = c;
+    }
+    if (!code) throw new Error('Kein Code bekommen, bitte nochmal.');
+    Object.assign(sync, { code, version: 0, pdfHash: '', last: 0 });
+    await saveSync();
+    startPolling();
+    await syncNow();
+    renderPanel();
+    toast('Sync ist an. Gib den Code auf dem anderen Gerät ein.');
+  } catch (e) { toast(e.message); }
+}
+
+async function syncJoin() {
+  const raw = await askText('Code vom anderen Gerät eingeben (steht dort unter Einstellungen → Daten).', 'ABCD-1234', 'Verbinden');
+  if (raw == null) return;
+  const code = normCode(raw);
+  if (!code) return toast('Der Code hat 8 Zeichen, z. B. ABCD-1234.');
+  if (!navigator.onLine) return toast('Dafür braucht es kurz Internet.');
+  try {
+    const r = await rpc('licht_get', { p_code: code });
+    if (!r) return toast('Diesen Code gibt es nicht. Bitte nochmal prüfen.');
+    if (state.cues.length && !(await ask(`Auf diesem Gerät sind schon ${state.cues.length} Einträge. Sie werden durch das Projekt ersetzt.`, 'Ersetzen', true))) return;
+    // Projekt übernehmen, Anzeige-Einstellungen dieses Geräts behalten
+    const keep = {};
+    LOCAL_ONLY.forEach((k) => { keep[k] = state.settings[k]; });
+    state = normalize(r.state || {});
+    Object.assign(state.settings, keep);
+    initHashes();
+    await DB.set('state', state);
+    localPdfHash = '';
+    Object.assign(sync, { code, version: r.version, pdfHash: '', last: 0 });
+    await saveSync();
+    updateLabels();
+    applyDisplay();
+    if (!r.pdf_hash) { const buf = await DB.get('pdf'); if (buf) localPdfHash = await sha256(buf); }
+    startPolling();
+    await syncNow();
+    if (!r.pdf_hash && !localPdfHash) showWelcome();
+    renderMarkers();
+    if (panelMode) renderPanel();
+    toast('Verbunden. Änderungen gleichen sich jetzt automatisch ab.');
+  } catch (e) { toast(e.message); }
+}
+
+async function syncDisconnect(silent) {
+  clearInterval(sync.poll);
+  clearTimeout(sync.timer);
+  Object.assign(sync, { code: '', version: 0, pdfHash: '', last: 0 });
+  await DB.del('sync').catch(() => {});
+  setSyncStatus('off');
+  if (!silent) toast('Getrennt. Dieses Gerät gleicht nicht mehr ab.');
+}
+
+function startPolling() {
+  clearInterval(sync.poll);
+  sync.poll = setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 20000);
+}
+window.addEventListener('online', () => scheduleSync(300));
+window.addEventListener('offline', () => { if (sync.code) setSyncStatus('err'); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); });
+
+function syncSettingsHTML() {
+  if (!sync.code) {
+    return `<div class="group">
+        <button class="action" data-act="sync-new">${icon('plus')}<span class="grow">Sync einschalten (neuer Code)</span><span class="chev">${icon('chev')}</span></button>
+        <button class="action" data-act="sync-join">${icon('link')}<span class="grow">Mit Code verbinden</span><span class="chev">${icon('chev')}</span></button>
+      </div>
+      <p class="help">Damit sind iPad und MacBook immer auf demselben Stand, inklusive Skript. Ohne Internet läuft alles weiter und gleicht sich später ab.</p>`;
+  }
+  return `<div class="group">
+      <div class="cell codecell"><span class="k">Code</span><b class="code">${esc(sync.code)}</b><button class="ghost icon" data-act="sync-copy" title="Kopieren">${icon('copy')}</button></div>
+      <div class="cell"><span class="k" id="syncstate">${esc(syncStateText())}</span><button class="ghost" data-act="sync-now">Jetzt abgleichen</button></div>
+      <button class="action danger" data-act="sync-off">${icon('x')}<span class="grow">Dieses Gerät trennen</span></button>
+    </div>
+    <p class="help">Auf dem anderen Gerät: Einstellungen → Daten → „Mit Code verbinden“ und diesen Code eingeben. Wer den Code hat, kann alles ändern, also nur an Leute geben, die mitarbeiten.</p>`;
+}
+
+// Eingabe-Dialog (wie ask, mit Textfeld)
+function askText(text, placeholder, okLabel) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dlg-wrap';
+    wrap.innerHTML = `<form class="dlg"><p>${esc(text)}</p><input class="input codeinput" name="v" placeholder="${esc(placeholder)}" autocapitalize="characters" autocomplete="off" spellcheck="false"><div class="dlg-btns"><button type="button" data-r="0">Abbrechen</button><button class="primary" type="submit">${esc(okLabel)}</button></div></form>`;
+    const done = (v) => { document.removeEventListener('keydown', onKey, true); wrap.remove(); resolve(v); };
+    const onKey = (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+    wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.closest('[data-r="0"]')) done(null); });
+    wrap.addEventListener('submit', (e) => { e.preventDefault(); done(e.target.v.value); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(wrap);
+    setTimeout(() => wrap.querySelector('input').focus(), 0);
+  });
+}
+
 // ---------- Start ----------
 (async function init() {
   try {
@@ -1203,6 +1528,17 @@ document.addEventListener('keydown', (e) => {
   try { buf = await DB.get('pdf'); } catch (e) { console.error(e); }
   if (buf) await openPdf(buf);
   else showWelcome();
+  initHashes();
+  if (buf) localPdfHash = await sha256(buf);
+  try {
+    const sv = await DB.get('sync');
+    if (sv && sv.code) {
+      Object.assign(sync, sv);
+      setSyncStatus(navigator.onLine ? 'busy' : 'err');
+      startPolling();
+      syncNow();
+    }
+  } catch (e) { console.error(e); }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

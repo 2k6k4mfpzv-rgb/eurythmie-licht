@@ -409,3 +409,14 @@ button.danger-solid:hover { background: #f05a5f; color: #fff; }
 .pk-type .input:focus { border-color: rgba(255, 181, 71, .6); }
 .pk-type button { height: 40px; }
 .pk-type .input::placeholder { text-transform: none; }
+
+/* Sync */
+.syncdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #3a3a42; transition: background .3s; }
+.syncdot.off { display: none; }
+.syncdot.ok { background: #3ecf8e; box-shadow: 0 0 8px rgba(62, 207, 142, .5); }
+.syncdot.busy { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.syncdot.err { background: #6b6b74; }
+.codecell .code { flex: none; font-size: 18px; letter-spacing: .12em; font-variant-numeric: tabular-nums; color: var(--text); }
+.codeinput { margin: 0 0 16px; height: 44px; padding: 0 14px !important; font-size: 18px; letter-spacing: .12em; text-transform: uppercase; background: var(--bg2) !important; border: 1px solid var(--line2) !important; border-radius: 10px; }
+.codeinput::placeholder { letter-spacing: .05em; }
+.action .grow { text-align: left; }
