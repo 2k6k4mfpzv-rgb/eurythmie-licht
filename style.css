@@ -309,3 +309,15 @@ body.showing.noscript #showpanel { width: 100%; max-width: none; border-left: 0;
   #print .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; border: 1px solid #888; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   @page { margin: 14mm; }
 }
+
+/* Eigener Dialog */
+.dlg-wrap { position: fixed; inset: 0; z-index: 9990; display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: fade .15s ease; }
+.dlg { width: min(360px, 100%); padding: 20px; border-radius: 16px; background: var(--surface2); border: 1px solid var(--line2); box-shadow: var(--shadow); animation: pop .18s ease; }
+.dlg p { margin: 0 0 18px; font-size: 15px; line-height: 1.45; color: var(--text); }
+.dlg-btns { display: flex; gap: 8px; }
+.dlg-btns button { flex: 1; height: 42px; border-radius: 10px; }
+button.danger-solid { background: #e5484d; border-color: #e5484d; color: #fff; font-weight: 600; }
+button.danger-solid:hover { background: #f05a5f; color: #fff; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: scale(.96); } }

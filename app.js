@@ -40,6 +40,33 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('on'), 2800);
 }
 
+// Eigener Bestätigungs-Dialog (window.confirm wird in manchen Browsern und installierten Apps unterdrückt)
+function ask(text, okLabel = 'OK', danger = false) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dlg-wrap';
+    wrap.innerHTML = `<div class="dlg" role="alertdialog" aria-modal="true"><p>${esc(text)}</p><div class="dlg-btns"><button data-r="0">Abbrechen</button><button class="${danger ? 'danger-solid' : 'primary'}" data-r="1">${esc(okLabel)}</button></div></div>`;
+    const done = (v) => {
+      document.removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      resolve(v);
+    };
+    const onKey = (e) => {
+      e.stopPropagation(); // Show-Tasten (Leertaste, Pfeile) wirken nicht, solange der Dialog offen ist
+      if (e.key === 'Escape') { e.preventDefault(); done(false); }
+      else if (e.key === 'Enter') { e.preventDefault(); done(true); }
+    };
+    wrap.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-r]');
+      if (b) done(b.dataset.r === '1');
+      else if (e.target === wrap) done(false);
+    });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(wrap);
+    setTimeout(() => wrap.querySelector('[data-r="1"]').focus(), 0);
+  });
+}
+
 // ---------- Speicher (IndexedDB) ----------
 const DB = (() => {
   let dbp;
@@ -587,7 +614,7 @@ panel.addEventListener('click', async (e) => {
       break;
     }
     case 'delete':
-      if (c && confirm(`${T()} ${c.number} wirklich löschen?`)) {
+      if (c && await ask(`${T()} ${c.number} wirklich löschen?`, 'Löschen', true)) {
         state.cues = state.cues.filter((x) => x.id !== c.id);
         save();
         closePanel();
@@ -597,7 +624,7 @@ panel.addEventListener('click', async (e) => {
     case 'delfield': {
       const f = S.fields.find((x) => x.id === b.dataset.id);
       const used = state.cues.some((x) => (x.values[b.dataset.id] ?? '') !== '');
-      if (f && (!used || confirm(`„${f.name}“ ist schon ausgefüllt. Trotzdem löschen?`))) {
+      if (f && (!used || await ask(`„${f.name}“ ist schon ausgefüllt. Trotzdem löschen?`, 'Löschen', true))) {
         S.fields = S.fields.filter((x) => x.id !== f.id);
         save();
         renderPanel();
@@ -615,7 +642,7 @@ panel.addEventListener('click', async (e) => {
     }
     case 'delarea': {
       const a = S.areas.find((x) => x.id === b.dataset.id);
-      if (a && confirm(`Bereich „${a.name}“ löschen? Die Licht-Werte dafür gehen in allen ${T()}s verloren.`)) {
+      if (a && await ask(`Bereich „${a.name}“ löschen? Die Licht-Werte dafür gehen in allen ${T()}s verloren.`, 'Löschen', true)) {
         S.areas = S.areas.filter((x) => x.id !== a.id);
         state.cues.forEach((x) => { delete x.light[a.id]; });
         save();
@@ -629,10 +656,10 @@ panel.addEventListener('click', async (e) => {
     case 'import': $('#importInput').click(); break;
     case 'print': printList(); break;
     case 'pdf':
-      if (!state.cues.length || confirm(`Anderes PDF laden? Deine ${T()}s bleiben, hängen aber an denselben Seiten und Stellen. Passt nur, wenn das neue PDF gleich aufgebaut ist.`)) $('#pdfInput').click();
+      if (!state.cues.length || await ask(`Anderes PDF laden? Deine ${T()}s bleiben an denselben Seiten und Stellen. Das passt nur, wenn das neue PDF gleich aufgebaut ist.`, 'PDF wählen')) $('#pdfInput').click();
       break;
     case 'reset':
-      if (confirm('Wirklich alles löschen, inklusive PDF? Ohne Sicherung ist das weg.') && confirm('Ganz sicher?')) {
+      if (await ask('Wirklich alles löschen, inklusive Skript? Ohne Sicherung ist das weg.', 'Weiter', true) && await ask('Ganz sicher? Das lässt sich nicht rückgängig machen.', 'Alles löschen', true)) {
         await DB.del('pdf');
         state = defaultState();
         await flush();
@@ -741,7 +768,7 @@ $('#importInput').addEventListener('change', async (e) => {
     return toast('Das ist keine gültige Sicherung.');
   }
   if (!data || data.app !== 'eurythmie-licht') return toast('Das ist keine Sicherung aus dieser App.');
-  if (state.cues.length && !confirm('Sicherung laden? Das ersetzt alles, was gerade auf diesem Gerät ist.')) return;
+  if (state.cues.length && !(await ask('Sicherung öffnen? Das ersetzt alles, was gerade auf diesem Gerät ist.', 'Ersetzen', true))) return;
   state = normalize(data.state);
   updateLabels();
   applyDisplay();
@@ -873,7 +900,7 @@ function renderShow() {
       <span class="grow"></span>
       <button class="ghost${state.settings.red ? ' on' : ''}" data-sact="red" title="Rotlicht"><span class="reddot"></span>Rot</button>
       <button class="ghost${show.script ? ' on' : ''}" data-sact="script" title="Skript ein/aus">${icon('doc')}Skript</button>
-      <button class="ghost icon" data-sact="exit" title="Show beenden">${icon('x')}</button>
+      <button data-sact="exit" title="Show beenden">${icon('x')}Beenden</button>
     </div>
     <div class="progress"><i style="width:${n ? (done / n) * 100 : 0}%"></i></div>
     <div class="nextcard">
@@ -903,7 +930,7 @@ function renderShow() {
   if (target && show.script) scrollToCue(target);
 }
 
-showpanel.addEventListener('click', (e) => {
+showpanel.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-sact]');
   if (!b) return;
   b.blur();
@@ -917,7 +944,7 @@ showpanel.addEventListener('click', (e) => {
     b.classList.toggle('on', show.script);
     relayoutSoon();
     if (show.script) setTimeout(() => { const s = sorted(); const x = s[show.idx + 1] || s[show.idx]; if (x) scrollToCue(x); }, 100);
-  } else if (a === 'exit') { if (confirm('Show beenden?')) stopShow(); }
+  } else if (a === 'exit') { if (await ask('Show beenden?', 'Beenden')) stopShow(); }
 });
 
 document.addEventListener('keydown', (e) => {
@@ -929,6 +956,11 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.target.matches && e.target.matches('input, textarea, select')) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    ask('Show beenden?', 'Beenden').then((ok) => { if (ok) stopShow(); });
+    return;
+  }
   // Bluetooth-Klicker und Fußpedale schicken meist Pfeiltasten oder Bild auf/ab.
   if ([' ', 'Enter', 'ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)) { e.preventDefault(); go(1); }
   else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); go(-1); }
