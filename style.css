@@ -143,6 +143,9 @@ body.placing .sheet { cursor: crosshair; }
 .cueline.cur::before { background: var(--cur); }
 .cueline.next { --lc: rgba(232, 150, 30, .9); height: 2px; }
 .cueline.ghost { --lc: rgba(232, 150, 30, .9); }
+/* Genau am Wort: senkrechter Strich wie ein Bleistift-Strich im Skript, Linie läuft von dort nach rechts */
+.cueline.pinned::before { left: -1px; top: -10px; width: 3px; height: 20px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(255, 181, 71, .18); }
+.cueline.ghost::before { opacity: .9; }
 .marker {
   cursor: pointer;
   position: absolute; left: 10px; right: 2px; height: 28px; padding: 0 8px 0 0; gap: 7px; justify-content: flex-start;

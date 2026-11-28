@@ -128,6 +128,7 @@ function normalize(s) {
       id: c.id || uid(),
       page: Math.max(1, parseInt(c.page, 10) || 1),
       y: clamp(Number(c.y) || 0, 0, 1),
+      x: c.x == null ? null : clamp(Number(c.x) || 0, 0, 1),
       number: String(c.number ?? ''),
       trigger: String(c.trigger || ''),
       cue: String(c.cue || ''),
@@ -155,17 +156,23 @@ const T = () => (state.settings.term || '').trim() || 'Cue';
 const getCue = (id) => state.cues.find((c) => c.id === id);
 const sorted = () => state.cues.slice().sort((a, b) => a.page - b.page || a.y - b.y);
 
+// Zerlegt "M12" in Vorsilbe "M" und Zahl 12 (auch "12", "LX 3.5")
+function splitNum(s) {
+  const m = String(s).trim().match(/^(.*?)(\d+(?:[.,]\d+)?)$/);
+  return m ? { pre: m[1], n: parseFloat(m[2].replace(',', '.')) } : null;
+}
 function suggestNumber(page, y) {
   const s = sorted();
   const before = s.filter((c) => c.page < page || (c.page === page && c.y < y));
   const after = s.slice(before.length);
-  const prev = before.length ? parseFloat(before[before.length - 1].number) : 0;
-  const next = after.length ? parseFloat(after[0].number) : Infinity;
-  if (Number.isNaN(prev)) return String(s.length + 1);
-  let n = Math.floor(prev) + 1;
-  if (!(n < next) && Number.isFinite(next) && next > prev) n = Math.round(((prev + next) / 2) * 10) / 10;
-  if (n <= prev) n = Math.round((prev + 0.1) * 10) / 10;
-  return String(n);
+  const P = before.length ? splitNum(before[before.length - 1].number) : { pre: '', n: 0 };
+  if (!P) return String(s.length + 1);
+  const N = after.length ? splitNum(after[0].number) : null;
+  const next = N && N.pre === P.pre ? N.n : Infinity;
+  let n = Math.floor(P.n) + 1;
+  if (!(n < next) && Number.isFinite(next) && next > P.n) n = Math.round(((P.n + next) / 2) * 10) / 10;
+  if (n <= P.n) n = Math.round((P.n + 0.1) * 10) / 10;
+  return P.pre + String(n);
 }
 
 function brightest(c) {
@@ -288,7 +295,8 @@ function renderMarkers() {
     const cls = (!show.on && c.id === selectedId ? ' sel' : '') + (c.id === curId ? ' cur' : '') + (c.id === nextId ? ' next' : '');
     p.margin.insertAdjacentHTML('beforeend',
       `<button class="marker${cls}" data-id="${c.id}" style="top:${top}px;--dot:${brightest(c)}"><span class="mk-num">${esc(c.number)}</span><span class="mk-txt">${esc(c.cue || c.trigger)}</span></button>`);
-    p.lines.insertAdjacentHTML('beforeend', `<div class="cueline${cls}" style="top:${c.y * 100}%"></div>`);
+    const left = c.x == null ? 0 : c.x * p.sheet.clientWidth;
+    p.lines.insertAdjacentHTML('beforeend', `<div class="cueline${cls}${c.x == null ? '' : ' pinned'}" style="top:${c.y * 100}%;left:${left}px"></div>`);
   }
 }
 
@@ -324,11 +332,12 @@ let ghostEl = null;
 viewer.addEventListener('pointermove', (e) => {
   if (!placing) return;
   const sheet = e.target.closest && e.target.closest('.sheet');
-  if (!ghostEl) { ghostEl = document.createElement('div'); ghostEl.className = 'cueline ghost'; }
+  if (!ghostEl) { ghostEl = document.createElement('div'); ghostEl.className = 'cueline ghost pinned'; }
   if (!sheet) { ghostEl.remove(); return; }
   const r = sheet.getBoundingClientRect();
   sheet.parentElement.querySelector('.lines').appendChild(ghostEl);
   ghostEl.style.top = clamp((e.clientY - r.top) / r.height, 0, 1) * 100 + '%';
+  ghostEl.style.left = clamp(e.clientX - r.left, 0, r.width) + 'px';
 });
 function stopPlacing() {
   if (ghostEl) ghostEl.remove();
@@ -338,12 +347,12 @@ function stopPlacing() {
   $('#hint').classList.add('hidden');
 }
 
-function createCue(page, y) {
+function createCue(page, y, x = null) {
   const s = sorted();
   const prev = s.filter((c) => c.page < page || (c.page === page && c.y <= y)).pop();
   const light = {};
   for (const a of state.settings.areas) light[a.id] = { ...(prev?.light?.[a.id] || DEFAULT_LIGHT) };
-  const c = { id: uid(), page, y, number: suggestNumber(page, y), trigger: state.settings.triggers[0] || '', cue: '', values: {}, light, note: '' };
+  const c = { id: uid(), page, y, x, number: suggestNumber(page, y), trigger: state.settings.triggers[0] || '', cue: '', values: {}, light, note: '' };
   state.cues.push(c);
   save();
   stopPlacing();
@@ -362,10 +371,11 @@ $('#pages').addEventListener('click', (e) => {
   const page = Number(sheet.parentElement.dataset.page);
   const r = sheet.getBoundingClientRect();
   const y = clamp((e.clientY - r.top) / r.height, 0, 1);
-  if (placing.mode === 'new') return createCue(page, y);
+  const x = clamp((e.clientX - r.left) / r.width, 0, 1);
+  if (placing.mode === 'new') return createCue(page, y, x);
   const c = getCue(placing.id);
   stopPlacing();
-  if (c) { c.page = page; c.y = y; save(); openEdit(c.id); }
+  if (c) { c.page = page; c.y = y; c.x = x; save(); openEdit(c.id); }
 });
 
 // ---------- Seitenleiste ----------
