@@ -441,3 +441,21 @@ body.home .wbtns button.primary:not([data-wact=resume]) { background: var(--surf
 #pagenav button { border-radius: 999px; }
 #pageLbl { font-size: 13px; color: var(--text2); font-variant-numeric: tabular-nums; padding: 0 6px; min-width: 92px; text-align: center; }
 .pgtag { color: var(--text2); background: var(--surface); border-color: var(--line2); }
+
+/* Blättern im Show-Modus */
+.pagerow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; }
+.pagerow button { height: 40px; padding: 0 14px; }
+#showPageLbl { font-size: 14px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.controls .go.gopage { font-size: 20px; letter-spacing: .02em; }
+
+/* Verlauf auf dem Startbildschirm */
+.hist { text-align: left; margin: -8px 0 26px; }
+.hist-head { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 0 2px 8px; }
+.hist-list { max-height: 248px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); }
+.hrow { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 8px 6px 14px; border-top: 1px solid var(--line); }
+.hrow:first-child { border-top: 0; }
+.hinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hinfo b { font-size: 14px; font-weight: 600; }
+.hinfo span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hnow { font-size: 12px; color: #3ecf8e; padding: 0 10px; }
+.hist .tip { margin: 8px 2px 0; }

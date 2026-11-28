@@ -70,6 +70,7 @@ function ask(text, okLabel = 'OK', danger = false) {
 }
 
 // ---------- Speicher (IndexedDB) ----------
+const PAGE_ID = Math.random().toString(36).slice(2, 7); // dieses Fenster
 const DB = (() => {
   let dbp;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
@@ -88,9 +89,17 @@ const DB = (() => {
       tx.onabort = () => rej(tx.error);
     });
   };
+  // Schreib-Protokoll für den Zustand: hilft, wenn mal etwas fehlt (letzte 30 Einträge)
+  const logWrite = (v) => {
+    try {
+      const log = JSON.parse(localStorage.getItem('licht-writelog') || '[]');
+      log.unshift({ t: Date.now(), page: PAGE_ID, cues: v && v.cues ? v.cues.length : null, pdf: v && v.pdfName, where: (new Error().stack || '').split('\n').slice(2, 6).map((s) => s.trim().replace(/^at /, '').replace(/https?:\/\/[^ )]*\//, '')).join(' < ') });
+      localStorage.setItem('licht-writelog', JSON.stringify(log.slice(0, 30)));
+    } catch (e) { /* egal */ }
+  };
   return {
     get: (k) => run('readonly', (s) => s.get(k)),
-    set: (k, v) => run('readwrite', (s) => s.put(v, k)),
+    set: (k, v) => { if (k === 'state') logWrite(v); return run('readwrite', (s) => s.put(v, k)); },
     del: (k) => run('readwrite', (s) => s.delete(k)),
   };
 })();
@@ -156,21 +165,66 @@ let state = defaultState();
 // Sonst könnte ein leerer Anfangszustand beim Wegwechseln die echten Daten überschreiben.
 let stateReady = false;
 let saveTimer;
+let dirty = false; // nur speichern, wenn sich wirklich etwas geändert hat
+let lastSavedAt = 0; // Stand, den dieses Fenster zuletzt geladen oder geschrieben hat
+const bc = 'BroadcastChannel' in window ? new BroadcastChannel('licht') : null;
 function save() {
+  dirty = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flush, 250);
 }
-function flush() {
+// Speichern. Ist die App zweimal offen (zwei Tabs, Tab + App), wird nicht blind überschrieben:
+// Hat ein anderes Fenster inzwischen gespeichert, werden beide Stände zusammengeführt.
+async function flush(force, replace) {
   clearTimeout(saveTimer);
-  if (!stateReady) return Promise.resolve();
+  if (!stateReady) return;
   const changed = stamp();
+  if (changed) dirty = true;
+  if (!dirty && !force) return;
+  dirty = false;
   if (changed) scheduleSync();
-  return DB.set('state', state).catch((e) => toast('Speichern hat nicht geklappt: ' + e.message));
+  if (changed && Date.now() - histLast > 10 * 60 * 1000) snapshot('Zwischenstand');
+  try {
+    const stored = await DB.get('state');
+    // immer mit dem gespeicherten Stand zusammenführen (außer beim bewussten Ersetzen)
+    if (stored && !replace) {
+      const merged = mergeStates(state, stored);
+      merged.pdfName = state.pdfName || stored.pdfName;
+      applyMerged(merged, true);
+    }
+  } catch (e) { console.error(e); }
+  state.savedAt = Date.now();
+  state.savedBy = PAGE_ID;
+  lastSavedAt = state.savedAt;
+  try {
+    await DB.set('state', state);
+    if (bc) bc.postMessage({ type: 'saved', page: PAGE_ID });
+  } catch (e) { toast('Speichern hat nicht geklappt: ' + e.message); }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
-window.addEventListener('pagehide', flush);
+window.addEventListener('pagehide', () => flush());
+// Ein anderes Fenster hat gespeichert → dessen Stand übernehmen (zusammenführen)
+if (bc) bc.onmessage = async (e) => {
+  const m = e.data || {};
+  if (m.page === PAGE_ID || !stateReady) return;
+  try {
+    if (m.type === 'saved') {
+      const stored = await DB.get('state');
+      if (!stored || !(stored.savedAt > lastSavedAt)) return;
+      stamp();
+      const merged = mergeStates(state, stored);
+      merged.pdfName = stored.pdfName || state.pdfName;
+      lastSavedAt = stored.savedAt;
+      applyMerged(merged, true);
+    } else if (m.type === 'pdf') {
+      const buf = await DB.get('pdf');
+      if (buf) { localPdfHash = await sha256(buf); await openPdf(buf); }
+    }
+  } catch (err) { console.error(err); }
+};
 
 const T = () => (state.settings.term || '').trim() || 'Cue';
+const Tn = (n) => `${n} ${T()}${n === 1 ? '' : 's'}`; // „1 Cue“, „3 Cues“
 const getCue = (id) => state.cues.find((c) => c.id === id);
 const sorted = () => state.cues.slice().sort((a, b) => a.page - b.page || a.y - b.y);
 
@@ -434,6 +488,7 @@ function updatePageNav() {
   $('#pageLbl').textContent = `Seite ${curPage} / ${pages.length}`;
   $('#pagePrev').disabled = curPage <= 1;
   $('#pageNext').disabled = curPage >= pages.length;
+  if (show.on) renderShowPage();
 }
 let navRaf = 0;
 viewer.addEventListener('scroll', () => { if (!navRaf) navRaf = requestAnimationFrame(() => { navRaf = 0; updatePageNav(); }); }, { passive: true });
@@ -711,8 +766,8 @@ function settingsHTML() {
         <button class="action" data-act="import">${icon('upload')}<span class="grow">Sicherung öffnen</span><span class="chev">${icon('chev')}</span></button>
       </div>
       <p class="help">Enthält alles inklusive Skript. So kommst du auch vom iPad aufs MacBook.</p>
-      <div class="group" style="margin-top:10px"><button class="action" data-act="restore">${icon('back')}<span class="grow">Stand vom letzten Öffnen zurückholen</span><span class="chev">${icon('chev')}</span></button></div>
-      <p class="help">Falls aus Versehen etwas gelöscht wurde: holt den Stand zurück, wie er beim letzten Start der App war.</p>
+      <div class="group" style="margin-top:10px"><button class="action" data-act="restore">${icon('back')}<span class="grow">Verlauf (frühere Stände)</span><span class="chev">${icon('chev')}</span></button></div>
+      <p class="help">Falls aus Versehen etwas gelöscht wurde: Im Verlauf auf dem Startbildschirm lassen sich frühere Stände zurückholen.</p>
       <div class="eyebrow">Skript</div>
       <div class="group">
         <button class="action" data-act="print">${icon('print')}<span class="grow">${esc(T())}-Liste drucken</span><span class="chev">${icon('chev')}</span></button>
@@ -920,29 +975,7 @@ panel.addEventListener('click', async (e) => {
     case 'pdf':
       if (!state.cues.length || await ask(`Anderes PDF laden? Deine ${T()}s bleiben an denselben Seiten und Stellen. Das passt nur, wenn das neue PDF gleich aufgebaut ist.`, 'PDF wählen')) $('#pdfInput').click();
       break;
-    case 'restore': {
-      const b = await DB.get('state-backup').catch(() => null);
-      if (!b || !b.state) { toast('Es gibt noch keinen gespeicherten Stand.'); break; }
-      const when = new Date(b.at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      const n = (b.state.cues || []).length;
-      if (!(await ask(`Stand vom ${when} Uhr mit ${n} Einträgen zurückholen? Was seitdem geändert wurde, wird ersetzt.`, 'Zurückholen', true))) break;
-      const keep = {};
-      LOCAL_ONLY.forEach((k) => { keep[k] = state.settings[k]; });
-      const now = Date.now();
-      state = normalize(b.state);
-      Object.assign(state.settings, keep);
-      state.cues.forEach((c) => { c.u = now; }); // gilt als neueste Änderung, damit der Abgleich ihn übernimmt
-      state.settingsU = now;
-      for (const id of Object.keys(state.deleted)) if (state.cues.some((c) => c.id === id)) delete state.deleted[id];
-      initHashes();
-      await DB.set('state', state);
-      scheduleSync(100);
-      updateLabels();
-      renderMarkers();
-      renderPanel();
-      toast('Stand zurückgeholt.');
-      break;
-    }
+    case 'restore': showHome(); break;
     case 'sync-new': syncCreate(); break;
     case 'sync-join': syncJoin(); break;
     case 'sync-now': syncNow(true); break;
@@ -956,9 +989,11 @@ panel.addEventListener('click', async (e) => {
       if (await ask('Wirklich alles löschen, inklusive Skript? Ohne Sicherung ist das weg.', 'Weiter', true) && await ask('Ganz sicher? Das lässt sich nicht rückgängig machen.', 'Alles löschen', true)) {
         await DB.del('pdf');
         await syncDisconnect(true);
+        const gone = state.cues.map((c) => c.id);
         state = defaultState();
+        gone.forEach((id) => { state.deleted[id] = Date.now(); });
         initHashes();
-        await flush();
+        await flush(true, true);
         closePanel();
         pdfDoc = null;
         pages = [];
@@ -981,6 +1016,7 @@ $('#welcome').addEventListener('click', (e) => {
   const b = e.target.closest('[data-wact]');
   if (!b) return;
   if (b.dataset.wact === 'resume') hideHome();
+  else if (b.dataset.wact === 'hist') restoreSnapshot(Number(b.dataset.i));
   else if (b.dataset.wact === 'pdf') {
     if (pdfDoc && state.cues.length) {
       ask(`Anderes Skript laden? Deine ${state.cues.length} ${T()}s bleiben an denselben Seiten und Stellen. Das passt nur, wenn das neue PDF gleich aufgebaut ist.`, 'PDF wählen').then((ok) => { if (ok) $('#pdfInput').click(); });
@@ -999,6 +1035,7 @@ function showWelcome() {
   viewer.classList.add('hidden');
   $('#welcome').classList.remove('hidden');
   $('#resume').classList.add('hidden');
+  $('#hist').classList.add('hidden');
   $('[data-wact="pdf"]').textContent = 'Skript laden (PDF)';
   $('#docname').textContent = '';
 }
@@ -1012,12 +1049,14 @@ function showHome() {
   $('#welcome').classList.remove('hidden');
   $('#resume').classList.remove('hidden');
   $('#resumeName').textContent = state.pdfName || 'Skript';
-  $('#resumeMeta').textContent = `${state.cues.length} ${T()}s` + (sync.code ? ` · Sync an (${sync.code})` : ' · nur auf diesem Gerät');
+  $('#resumeMeta').textContent = Tn(state.cues.length) + (sync.code ? ` · Sync an (${sync.code})` : ' · nur auf diesem Gerät');
   $('#wJoin').classList.toggle('hidden', !!sync.code);
   $('[data-wact="pdf"]').textContent = 'Anderes Skript laden';
+  renderHistory();
 }
 function hideHome() {
   document.body.classList.remove('home');
+  $('#hist').classList.add('hidden');
   $('#welcome').classList.add('hidden');
   viewer.classList.remove('hidden');
   relayoutSoon();
@@ -1033,7 +1072,8 @@ $('#pdfInput').addEventListener('change', async (e) => {
   state.pdfName = f.name;
   if (await openPdf(buf)) {
     await DB.set('pdf', buf);
-    await flush();
+    await flush(true);
+    if (bc) bc.postMessage({ type: 'pdf', page: PAGE_ID });
     localPdfHash = await sha256(buf);
     scheduleSync(100);
     toast('Skript geladen.');
@@ -1096,7 +1136,10 @@ $('#importInput').addEventListener('change', async (e) => {
   }
   if (!data || data.app !== 'eurythmie-licht') return toast('Das ist keine Sicherung aus dieser App.');
   if (state.cues.length && !(await ask('Sicherung öffnen? Das ersetzt alles, was gerade auf diesem Gerät ist.', 'Ersetzen', true))) return;
+  await snapshot('Vor dem Öffnen einer Sicherung');
+  const goneImp = state.cues.map((c) => c.id);
   state = normalize(data.state);
+  goneImp.forEach((id) => { if (!state.cues.some((c) => c.id === id)) state.deleted[id] = Date.now(); });
   hashes = {}; // alles gilt als neu und wird beim nächsten Abgleich hochgeladen
   updateLabels();
   applyDisplay();
@@ -1104,10 +1147,10 @@ $('#importInput').addEventListener('change', async (e) => {
   if (data.pdf) {
     const buf = await (await fetch('data:application/pdf;base64,' + data.pdf)).arrayBuffer();
     await DB.set('pdf', buf);
-    await flush();
+    await flush(true, true);
     await openPdf(buf);
   } else {
-    await flush();
+    await flush(true, true);
     const buf = await DB.get('pdf');
     if (buf) await openPdf(buf);
     else { showWelcome(); toast('Sicherung ohne PDF geladen. Bitte das Skript laden.'); return; }
@@ -1152,6 +1195,7 @@ function startShow() {
   show.idx = -1;
   show.curId = null;
   show.start = Date.now();
+  snapshot('Vor der Show');
   document.body.classList.add('showing');
   document.body.classList.toggle('noscript', !show.script);
   showpanel.classList.remove('hidden');
@@ -1197,6 +1241,16 @@ function updateClock() {
   el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function goOrPage() {
+  if (sorted()[show.idx + 1]) go(1);
+  else { scrollToPage(pageNow() + 1); renderShowPage(); }
+}
+function renderShowPage() {
+  const l = $('#showPageLbl');
+  if (l) l.textContent = `Seite ${pageNow()} / ${pages.length}`;
+  const g = $('.gopage');
+  if (g) g.disabled = pageNow() >= pages.length;
+}
 function go(d) {
   const now = Date.now();
   if (now - show.lastGo < 350) return; // gegen versehentliches Doppeltippen
@@ -1279,9 +1333,15 @@ function renderShow() {
         ? `<span class="v"><b>${esc(cur.number)}</b>${esc(faderSummary(cur) || cur.cue)} <span class="muted">· S. ${cur.page}</span></span>${stageHTML(cur, 'small')}`
         : `<span class="v">Bereit. Leertaste, Pfeil rechts oder Pedal = GO</span>`}
     </div>
+    <div class="pagerow">
+      <button class="ghost" data-sact="pprev" title="Vorige Seite (Pfeil hoch)">${icon('back')}Seite</button>
+      <span id="showPageLbl">Seite ${pageNow()} / ${pages.length}</span>
+      <button class="ghost" data-sact="pnext" title="Nächste Seite (Pfeil runter)">Seite${icon('chev')}</button>
+    </div>
     <div class="controls">
       <button class="back" data-sact="back" title="Zurück" ${show.idx < 0 ? 'disabled' : ''}>${icon('back')}</button>
-      <button class="go" data-sact="go" ${nxt ? '' : 'disabled'}>GO</button>
+      ${nxt ? '<button class="go" data-sact="go">GO</button>'
+        : `<button class="go gopage" data-sact="pnext" ${pageNow() >= pages.length ? 'disabled' : ''}>Nächste Seite</button>`}
     </div>`;
   updateClock();
   updateWake();
@@ -1297,6 +1357,8 @@ showpanel.addEventListener('click', async (e) => {
   const a = b.dataset.sact;
   if (a === 'go') go(1);
   else if (a === 'back') go(-1);
+  else if (a === 'pnext') { scrollToPage(pageNow() + 1); renderShowPage(); }
+  else if (a === 'pprev') { scrollToPage(pageNow() - 1); renderShowPage(); }
   else if (a === 'red') { state.settings.red = !state.settings.red; applyDisplay(); save(); b.classList.toggle('on', state.settings.red); }
   else if (a === 'script') {
     show.script = !show.script;
@@ -1308,23 +1370,105 @@ showpanel.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  const typing = e.target.matches && e.target.matches('input, textarea, select');
+  // Blättern geht immer: Pfeil runter / Bild runter = nächste Seite, Pfeil hoch / Bild hoch = vorige
+  if (!typing && pages.length && !document.body.classList.contains('home') && !$('.dlg-wrap')) {
+    if (['ArrowDown', 'PageDown'].includes(e.key)) { e.preventDefault(); scrollToPage(pageNow() + 1); return; }
+    if (['ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); scrollToPage(pageNow() - 1); return; }
+  }
   if (!show.on) {
-    if (e.key === 'Escape' && !(e.target.matches && e.target.matches('input, textarea, select'))) {
+    if (e.key === 'Escape' && !typing) {
       if (placing) stopPlacing();
       else if (panelMode) closePanel();
     }
     return;
   }
-  if (e.target.matches && e.target.matches('input, textarea, select')) return;
+  if (typing) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     ask('Show beenden?', 'Beenden').then((ok) => { if (ok) stopShow(); });
     return;
   }
-  // Bluetooth-Klicker und Fußpedale schicken meist Pfeiltasten oder Bild auf/ab.
-  if ([' ', 'Enter', 'ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)) { e.preventDefault(); go(1); }
-  else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); go(-1); }
+  // GO: Leertaste, Enter, Pfeil rechts. Zurück: Pfeil links.
+  if ([' ', 'Enter', 'ArrowRight'].includes(e.key)) { e.preventDefault(); goOrPage(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
 });
+
+// ---------- Verlauf: frühere Stände auf diesem Gerät ----------
+// Merkt sich Stände beim Öffnen, vor der Show, vor dem Zurückholen und alle 10 Minuten beim Arbeiten.
+const HIST_MAX = 40;
+let histLast = 0;
+function stateSig(s) {
+  const x = forServer(s);
+  const str = JSON.stringify(canon({ settings: x.settings, cues: x.cues.map((c) => ({ ...c, u: 0 })).sort((p, q) => (p.id < q.id ? -1 : 1)) }));
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return h + ':' + str.length;
+}
+async function snapshot(reason, src = state) {
+  if (!stateReady || !src || !src.cues || !src.cues.length) return;
+  try {
+    const list = (await DB.get('history')) || [];
+    const sig = stateSig(src);
+    histLast = Date.now();
+    if (list[0] && list[0].sig === sig) return; // nichts geändert seit dem letzten Eintrag
+    list.unshift({ at: Date.now(), n: src.cues.length, name: src.pdfName || '', reason, sig, state: JSON.parse(JSON.stringify(src)) });
+    list.length = Math.min(list.length, HIST_MAX);
+    await DB.set('history', list);
+  } catch (e) { console.error(e); }
+}
+function whenText(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const y = new Date(); y.setDate(today.getDate() - 1);
+  const time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === today.toDateString()) return 'Heute, ' + time;
+  if (d.toDateString() === y.toDateString()) return 'Gestern, ' + time;
+  return d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', ' + time;
+}
+async function renderHistory() {
+  const box = $('#hist');
+  if (!box) return;
+  const list = (await DB.get('history').catch(() => null)) || [];
+  if (!list.length) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const curSig = stateSig(state);
+  box.innerHTML = `<div class="hist-head">Verlauf</div><div class="hist-list">${list.map((h, i) => {
+    const isNow = h.sig === curSig;
+    return `<div class="hrow${isNow ? ' now' : ''}">
+      <div class="hinfo"><b>${esc(whenText(h.at))}</b><span>${esc(Tn(h.n))} · ${esc(h.reason)}${h.name && h.name !== state.pdfName ? ' · ' + esc(h.name) : ''}</span></div>
+      ${isNow ? '<span class="hnow">aktuell</span>' : `<button class="ghost" data-wact="hist" data-i="${i}">Zurückholen</button>`}
+    </div>`;
+  }).join('')}</div>
+  <p class="tip">Frühere Stände dieses Geräts. Zurückholen ersetzt den aktuellen Stand, der vorher selbst im Verlauf landet.</p>`;
+}
+async function restoreSnapshot(i) {
+  const list = (await DB.get('history').catch(() => null)) || [];
+  const h = list[i];
+  if (!h) return;
+  if (!(await ask(`Stand von ${whenText(h.at)} mit ${h.n} Einträgen zurückholen? Der jetzige Stand bleibt im Verlauf.`, 'Zurückholen'))) return;
+  await snapshot('Vor dem Zurückholen');
+  const keep = {};
+  LOCAL_ONLY.forEach((k) => { keep[k] = state.settings[k]; });
+  const now = Date.now();
+  const pdfName = state.pdfName;
+  const goneRes = state.cues.map((c) => c.id);
+  state = normalize(h.state);
+  Object.assign(state.settings, keep);
+  state.pdfName = pdfName || state.pdfName;
+  state.cues.forEach((c) => { c.u = now; }); // gilt als neueste Änderung, damit der Abgleich ihn übernimmt
+  state.settingsU = now;
+  for (const id of Object.keys(state.deleted)) if (state.cues.some((c) => c.id === id)) delete state.deleted[id];
+  // was im zurückgeholten Stand fehlt, auch in anderen Fenstern und auf anderen Geräten entfernen
+  goneRes.forEach((id) => { if (!state.cues.some((c) => c.id === id)) state.deleted[id] = now; });
+  initHashes();
+  await flush(true, true);
+  scheduleSync(100);
+  updateLabels();
+  renderMarkers();
+  hideHome();
+  toast('Stand zurückgeholt.');
+}
 
 // ---------- Abgleich zwischen Geräten (Sync mit Code) ----------
 // Erst lokal: Die App läuft immer mit den Daten auf dem Gerät. Ist ein Code verbunden,
@@ -1386,7 +1530,7 @@ function mergeStates(L, R) {
     deleted: del,
   };
 }
-const forServer = (s) => ({ ...s, settings: settingsForSync(s.settings) });
+const forServer = (s) => { const o = { ...s, settings: settingsForSync(s.settings) }; delete o.savedAt; delete o.savedBy; return o; };
 // Inhalt vergleichen, egal in welcher Reihenfolge die Daten stehen
 function canon(v) {
   if (Array.isArray(v)) return v.map(canon);
@@ -1504,12 +1648,12 @@ async function syncPdf(r) {
 }
 
 // Ergebnis anzeigen, ohne beim Tippen zu stören
-function applyMerged(merged) {
+function applyMerged(merged, noWrite) {
   const same = sameState(state, merged) && state.pdfName === merged.pdfName;
   state = merged;
   initHashes();
   if (same) return;
-  DB.set('state', state).catch(() => {});
+  if (!noWrite) DB.set('state', state).catch(() => {});
   updateLabels();
   renderMarkers();
   const typing = panel.contains(document.activeElement) && document.activeElement.matches('input, textarea');
@@ -1559,6 +1703,7 @@ async function syncJoin() {
     const r = await rpc('licht_get', { p_code: code });
     if (!r) return toast('Diesen Code gibt es nicht. Bitte nochmal prüfen.');
     if (state.cues.length && !(await ask(`Auf diesem Gerät sind schon ${state.cues.length} Einträge. Sie werden durch das Projekt ersetzt.`, 'Ersetzen', true))) return;
+    await snapshot('Vor dem Verbinden');
     // Projekt übernehmen, Anzeige-Einstellungen dieses Geräts behalten
     const keep = {};
     LOCAL_ONLY.forEach((k) => { keep[k] = state.settings[k]; });
@@ -1649,9 +1794,12 @@ function askText(text, placeholder, okLabel) {
     toast('Gespeicherte Daten ließen sich nicht lesen. Bitte die App neu öffnen, es wird nichts überschrieben.');
   }
   state = normalize(loaded);
-  // Sicherheitskopie vom Stand beim Öffnen (Rückweg bei versehentlichem Löschen)
-  if (stateReady && loaded && Array.isArray(loaded.cues) && loaded.cues.length) {
-    DB.set('state-backup', { at: Date.now(), state: loaded }).catch(() => {});
+  lastSavedAt = (loaded && loaded.savedAt) || 0;
+  // Verlauf: Stand beim Öffnen merken (alte Einzel-Sicherung übernehmen)
+  if (stateReady) {
+    const old = await DB.get('state-backup').catch(() => null);
+    if (old && old.state) { await snapshot('Geöffnet', normalize(old.state)); DB.del('state-backup').catch(() => {}); }
+    await snapshot('Geöffnet');
   }
   updateLabels();
   applyDisplay();
