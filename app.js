@@ -1045,6 +1045,16 @@ function showWelcome() {
   $('#docname').textContent = '';
 }
 // Start-Bildschirm, wenn schon ein Skript da ist: weitermachen oder etwas anderes laden
+// Versionsnummer aus dem Cache-Namen der installierten App (licht-v17 → Version 17)
+async function showVersion() {
+  try {
+    if (!navigator.serviceWorker?.controller) return; // nur in der echten, installierten App
+    const v = Math.max(0, ...(await caches.keys()).filter((n) => /^licht-v\d+$/.test(n)).map((n) => Number(n.slice(7))));
+    if (v) $('#appVersion').textContent = ` · Version ${v}`;
+  } catch {}
+}
+showVersion();
+
 function showHome() {
   if (!pdfDoc) return showWelcome();
   stopPlacing();
