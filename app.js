@@ -434,7 +434,9 @@ function releasePage(p) {
 let resizeTimer;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(relayout, 200); });
 function relayout() {
+  const keep = show.on && show.script && pages.length ? pageNow() : 0;
   sizePages();
+  if (keep) { show.settle = Date.now() + 400; scrollToPage(keep); }
   pages.forEach((p) => { if (p.visible) renderPage(p); });
   renderMarkers();
   updatePageNav();
@@ -506,7 +508,10 @@ function scrollToCue(c, frac = 0.33) {
   if (!p) return;
   if (state.settings.fitPage) { scrollToPage(c.page); return; } // ganze Seite zeigen, auf der der Cue steht
   const top = p.el.offsetTop + c.y * p.sheet.clientHeight - viewer.clientHeight * frac;
+  curPage = p.num;
+  navLockUntil = Date.now() + 900;
   viewer.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  updatePageNav();
 }
 
 // ---------- Cues setzen ----------
@@ -1184,7 +1189,7 @@ function applyDisplay() {
 }
 
 // ---------- Show-Modus ----------
-const show = { on: false, idx: -1, start: 0, timer: null, wake: null, lastGo: 0, script: true };
+const show = { on: false, idx: -1, start: 0, timer: null, wake: null, lastGo: 0, script: true, page: 0, settle: 0 };
 const showpanel = $('#showpanel');
 
 function startShow() {
@@ -1195,6 +1200,7 @@ function startShow() {
   show.idx = -1;
   show.curId = null;
   show.start = Date.now();
+  show.settle = Date.now() + 700; // bis der erste Cue angezeigt wird, nichts nach der Seite ausrichten
   snapshot('Vor der Show');
   document.body.classList.add('showing');
   document.body.classList.toggle('noscript', !show.script);
@@ -1203,7 +1209,7 @@ function startShow() {
   show.timer = setInterval(updateClock, 1000);
   renderShow();
   relayoutSoon();
-  setTimeout(() => { const s = sorted(); if (s[0] && show.script) scrollToCue(s[0]); }, 300);
+  setTimeout(() => { const s = sorted(); if (s[0] && show.script) { scrollToCue(s[0]); renderShow(false); } }, 300);
 }
 
 function stopShow() {
@@ -1241,23 +1247,49 @@ function updateClock() {
   el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function goOrPage() {
-  if (sorted()[show.idx + 1]) go(1);
-  else { scrollToPage(pageNow() + 1); renderShowPage(); }
-}
-function renderShowPage() {
-  const l = $('#showPageLbl');
-  if (l) l.textContent = `Seite ${pageNow()} / ${pages.length}`;
-  const g = $('.gopage');
-  if (g) g.disabled = pageNow() >= pages.length;
-}
-function go(d) {
+// Weiter und zurück gehen Cues und Seiten der Reihe nach durch (Pfeil rechts/links, GO, Pedal):
+// steht der nächste Cue auf der sichtbaren Seite, kommt er dran, sonst wird umgeblättert.
+// Pfeil hoch/runter blättert nur. Die Vorschau richtet sich immer nach der sichtbaren Seite.
+function step(d) {
   const now = Date.now();
   if (now - show.lastGo < 350) return; // gegen versehentliches Doppeltippen
   show.lastGo = now;
-  show.idx = clamp(show.idx + d, -1, sorted().length - 1);
-  show.curId = sorted()[show.idx]?.id || null;
-  renderShow();
+  const s = sorted();
+  if (!show.script || !pages.length) { // ohne Skript nur Cues
+    show.idx = clamp(show.idx + d, -1, s.length - 1);
+    show.curId = s[show.idx]?.id || null;
+    return renderShow();
+  }
+  const view = pageNow();
+  if (d > 0) {
+    const nxt = s[show.idx + 1];
+    if (nxt && nxt.page <= view) { show.idx++; show.curId = nxt.id; renderShow(); }
+    else if (view < pages.length) scrollToPage(view + 1);
+  } else {
+    const cur = s[show.idx];
+    if (cur && cur.page >= view) { show.idx--; show.curId = s[show.idx]?.id || null; renderShow(); }
+    else if (view > 1) scrollToPage(view - 1);
+  }
+}
+// Nach dem Blättern: Cues auf übersprungenen Seiten gelten als gefahren, beim Zurückblättern wieder als offen.
+function syncShow() {
+  const s = sorted();
+  const p = pageNow();
+  let i = show.idx;
+  while (s[i + 1] && s[i + 1].page < p) i++;
+  while (i >= 0 && s[i].page > p) i--;
+  if (i === show.idx) return false;
+  show.idx = i;
+  show.curId = s[i]?.id || null;
+  return true;
+}
+function renderShowPage() {
+  if (!show.on) return;
+  const ready = show.script && pages.length && Date.now() >= show.settle;
+  const changed = ready && syncShow();
+  if (changed || (ready && pageNow() !== show.page)) return renderShow(false);
+  const l = $('#showPageLbl');
+  if (l) l.textContent = `Seite ${pageNow()} / ${pages.length}`;
 }
 function jumpTo(id) {
   const i = sorted().findIndex((c) => c.id === id);
@@ -1265,6 +1297,7 @@ function jumpTo(id) {
   show.idx = i - 1;
   show.curId = sorted()[show.idx]?.id || null;
   renderShow();
+  if (show.script) scrollToCue(getCue(id));
   toast(`${T()} ${getCue(id).number} ist jetzt als Nächstes dran.`);
 }
 
@@ -1299,12 +1332,16 @@ function specsHTML(c) {
   return `<div class="specs">${items.map((f) => `<div class="spec"><span>${esc(f.name)}</span><b>${esc(c.values[f.id])}</b></div>`).join('')}</div>`;
 }
 
-function renderShow() {
+function renderShow(scroll = true) {
   const s = sorted();
   const n = s.length;
   const cur = s[show.idx];
   const nxt = s[show.idx + 1];
   const done = show.idx + 1;
+  const view = pageNow();
+  show.page = view;
+  const flip = show.script && pages.length && (!nxt || nxt.page > view); // nächster Schritt ist Umblättern
+  const canBack = show.idx >= 0 || (show.script && view > 1);
   showpanel.innerHTML = `
     <div class="sbar">
       <span class="rec" id="clock">0:00</span>
@@ -1319,7 +1356,7 @@ function renderShow() {
     <div class="nextcard">
       ${nxt ? `
         <div class="slabel">Als Nächstes</div>
-        <div class="next-top"><span class="next-num">${esc(nxt.number)}</span>${nxt.trigger ? `<span class="tag">${esc(nxt.trigger)}</span>` : ''}<span class="tag pgtag">Seite ${nxt.page}${cur && cur.page !== nxt.page ? ' · umblättern' : ''}</span></div>
+        <div class="next-top"><span class="next-num">${esc(nxt.number)}</span>${nxt.trigger ? `<span class="tag">${esc(nxt.trigger)}</span>` : ''}<span class="tag pgtag">Seite ${nxt.page}${show.script && nxt.page > view ? ' · erst umblättern' : ''}</span></div>
         <div class="next-cue${nxt.cue ? '' : ' empty-cue'}">${esc(nxt.cue) || 'Kein Stichwort eingetragen'}</div>
         ${consoleHTML(nxt, trackFrom()[nxt.id] || {})}
         ${specsHTML(nxt)}
@@ -1331,23 +1368,23 @@ function renderShow() {
       <span class="k">Jetzt</span>
       ${cur
         ? `<span class="v"><b>${esc(cur.number)}</b>${esc(faderSummary(cur) || cur.cue)} <span class="muted">· S. ${cur.page}</span></span>${stageHTML(cur, 'small')}`
-        : `<span class="v">Bereit. Leertaste, Pfeil rechts oder Pedal = GO</span>`}
+        : `<span class="v">Bereit. Pfeil rechts, Leertaste oder Pedal = weiter</span>`}
     </div>
     <div class="pagerow">
       <button class="ghost" data-sact="pprev" title="Vorige Seite (Pfeil hoch)">${icon('back')}Seite</button>
-      <span id="showPageLbl">Seite ${pageNow()} / ${pages.length}</span>
+      <span id="showPageLbl">Seite ${view} / ${pages.length}</span>
       <button class="ghost" data-sact="pnext" title="Nächste Seite (Pfeil runter)">Seite${icon('chev')}</button>
     </div>
     <div class="controls">
-      <button class="back" data-sact="back" title="Zurück" ${show.idx < 0 ? 'disabled' : ''}>${icon('back')}</button>
-      ${nxt ? '<button class="go" data-sact="go">GO</button>'
-        : `<button class="go gopage" data-sact="pnext" ${pageNow() >= pages.length ? 'disabled' : ''}>Nächste Seite</button>`}
+      <button class="back" data-sact="back" title="Zurück (Pfeil links)" ${canBack ? '' : 'disabled'}>${icon('back')}</button>
+      ${!flip && nxt ? '<button class="go" data-sact="go" title="GO (Pfeil rechts)">GO</button>'
+        : `<button class="go gopage" data-sact="go" title="Umblättern (Pfeil rechts)" ${view >= pages.length ? 'disabled' : ''}>Nächste Seite</button>`}
     </div>`;
   updateClock();
   updateWake();
   renderMarkers();
-  const target = nxt || cur;
-  if (target && show.script) scrollToCue(target);
+  // nur innerhalb der sichtbaren Seite zum nächsten Cue rücken, umgeblättert wird erst beim nächsten Schritt
+  if (scroll && show.script && nxt && nxt.page === view) scrollToCue(nxt);
 }
 
 showpanel.addEventListener('click', async (e) => {
@@ -1355,8 +1392,8 @@ showpanel.addEventListener('click', async (e) => {
   if (!b) return;
   b.blur();
   const a = b.dataset.sact;
-  if (a === 'go') go(1);
-  else if (a === 'back') go(-1);
+  if (a === 'go') step(1);
+  else if (a === 'back') step(-1);
   else if (a === 'pnext') { scrollToPage(pageNow() + 1); renderShowPage(); }
   else if (a === 'pprev') { scrollToPage(pageNow() - 1); renderShowPage(); }
   else if (a === 'red') { state.settings.red = !state.settings.red; applyDisplay(); save(); b.classList.toggle('on', state.settings.red); }
@@ -1365,7 +1402,9 @@ showpanel.addEventListener('click', async (e) => {
     document.body.classList.toggle('noscript', !show.script);
     b.classList.toggle('on', show.script);
     relayoutSoon();
-    if (show.script) setTimeout(() => { const s = sorted(); const x = s[show.idx + 1] || s[show.idx]; if (x) scrollToCue(x); }, 100);
+    show.settle = Date.now() + 500;
+    if (show.script) setTimeout(() => { const s = sorted(); const x = s[show.idx + 1] || s[show.idx]; if (x) scrollToCue(x); renderShow(false); }, 100);
+    else renderShow(false);
   } else if (a === 'exit') { if (await ask('Show beenden?', 'Beenden')) stopShow(); }
 });
 
@@ -1389,9 +1428,9 @@ document.addEventListener('keydown', (e) => {
     ask('Show beenden?', 'Beenden').then((ok) => { if (ok) stopShow(); });
     return;
   }
-  // GO: Leertaste, Enter, Pfeil rechts. Zurück: Pfeil links.
-  if ([' ', 'Enter', 'ArrowRight'].includes(e.key)) { e.preventDefault(); goOrPage(); }
-  else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+  // Weiter (Cue oder Seite): Leertaste, Enter, Pfeil rechts. Zurück: Pfeil links.
+  if ([' ', 'Enter', 'ArrowRight'].includes(e.key)) { e.preventDefault(); step(1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
 });
 
 // ---------- Verlauf: frühere Stände auf diesem Gerät ----------
