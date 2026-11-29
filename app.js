@@ -226,6 +226,7 @@ if (bc) bc.onmessage = async (e) => {
 const T = () => (state.settings.term || '').trim() || 'Cue';
 const Tn = (n) => `${n} ${T()}${n === 1 ? '' : 's'}`; // „1 Cue“, „3 Cues“
 const getCue = (id) => state.cues.find((c) => c.id === id);
+let appVersion = 0; // aus dem Cache-Namen, siehe showVersion
 const sorted = () => state.cues.slice().sort((a, b) => a.page - b.page || a.y - b.y);
 
 // Zerlegt "M12" in Vorsilbe "M" und Zahl 12 (auch "12", "LX 3.5")
@@ -780,7 +781,10 @@ function settingsHTML() {
       </div>
       <div class="eyebrow">Gefahrenzone</div>
       <div class="group"><button class="action danger" data-act="reset">${icon('trash')}<span class="grow">Alles löschen</span></button></div>
-      <p class="help">Alle Daten liegen nur auf diesem Gerät. Version 1.2</p>`;
+      <p class="help">${sync.code
+        ? 'Löscht nur auf diesem Gerät und trennt es vom Code. Die Kopie auf dem Server und auf anderen Geräten bleibt erhalten.'
+        : 'Alle Daten liegen nur auf diesem Gerät.'}</p>
+      ${appVersion ? `<p class="help">Entwickelt von Paul · Version ${appVersion}</p>` : ''}`;
   }
   return `
     <div class="phead"><h2>Einstellungen</h2><button class="ghost icon" data-act="close" title="Schließen">${icon('x')}</button></div>
@@ -1050,7 +1054,7 @@ async function showVersion() {
   try {
     if (!navigator.serviceWorker?.controller) return; // nur in der echten, installierten App
     const v = Math.max(0, ...(await caches.keys()).filter((n) => /^licht-v\d+$/.test(n)).map((n) => Number(n.slice(7))));
-    if (v) $('#appVersion').textContent = ` · Version ${v}`;
+    if (v) { appVersion = v; $('#appVersion').textContent = ` · Version ${v}`; }
   } catch {}
 }
 showVersion();
