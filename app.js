@@ -1465,10 +1465,16 @@ async function snapshot(reason, src = state) {
     const sig = stateSig(src);
     histLast = Date.now();
     if (list[0] && list[0].sig === sig) return; // nichts geändert seit dem letzten Eintrag
-    list.unshift({ at: Date.now(), n: src.cues.length, name: src.pdfName || '', reason, sig, state: JSON.parse(JSON.stringify(src)) });
+    list.unshift({ at: Date.now(), n: src.cues.length, name: src.pdfName || '', pdf: src === state ? localPdfHash : '', reason, sig, state: JSON.parse(JSON.stringify(src)) });
     list.length = Math.min(list.length, HIST_MAX);
     await DB.set('history', list);
   } catch (e) { console.error(e); }
+}
+// Gehört ein Verlaufs-Eintrag zu einem anderen Skript? Der Verlauf merkt sich nur die Cues, nicht das PDF.
+// Mit Prüfsumme (pdf) sicher, bei älteren Einträgen über den Dateinamen.
+function otherScript(h) {
+  if (h.pdf && localPdfHash) return h.pdf !== localPdfHash;
+  return !!(h.name && state.pdfName && h.name !== state.pdfName);
 }
 function whenText(ts) {
   const d = new Date(ts);
@@ -1488,8 +1494,9 @@ async function renderHistory() {
   const curSig = stateSig(state);
   box.innerHTML = `<div class="hist-head">Verlauf</div><div class="hist-list">${list.map((h, i) => {
     const isNow = h.sig === curSig;
-    return `<div class="hrow${isNow ? ' now' : ''}">
-      <div class="hinfo"><b>${esc(whenText(h.at))}</b><span>${esc(Tn(h.n))} · ${esc(h.reason)}${h.name && h.name !== state.pdfName ? ' · ' + esc(h.name) : ''}</span></div>
+    const other = !isNow && otherScript(h);
+    return `<div class="hrow${isNow ? ' now' : ''}${other ? ' other' : ''}">
+      <div class="hinfo"><b>${esc(whenText(h.at))}${other ? ' <em class="hold">altes Skript</em>' : ''}</b><span>${esc(Tn(h.n))} · ${esc(h.reason)}${h.name && h.name !== state.pdfName ? ' · ' + esc(h.name) : ''}</span></div>
       ${isNow ? '<span class="hnow">aktuell</span>' : `<button class="ghost" data-wact="hist" data-i="${i}">Zurückholen</button>`}
     </div>`;
   }).join('')}</div>
@@ -1499,7 +1506,10 @@ async function restoreSnapshot(i) {
   const list = (await DB.get('history').catch(() => null)) || [];
   const h = list[i];
   if (!h) return;
-  if (!(await ask(`Stand von ${whenText(h.at)} mit ${h.n} Einträgen zurückholen? Der jetzige Stand bleibt im Verlauf.`, 'Zurückholen'))) return;
+  const msg = otherScript(h)
+    ? `Achtung: Dieser Stand gehört zu einem anderen Skript${h.name ? ' („' + h.name + '“)' : ''}. Das jetzige Skript bleibt, aber die ${h.n} ${T()}s springen an ihre alten Stellen und stehen dann oft neben dem falschen Wort. Trotzdem zurückholen?`
+    : `Stand von ${whenText(h.at)} mit ${h.n} Einträgen zurückholen? Der jetzige Stand bleibt im Verlauf.`;
+  if (!(await ask(msg, 'Zurückholen', otherScript(h)))) return;
   await snapshot('Vor dem Zurückholen');
   const keep = {};
   LOCAL_ONLY.forEach((k) => { keep[k] = state.settings[k]; });
