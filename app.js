@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Licht – PWA für die Beleuchtung beim Eurythmie-Stück.
+ * Licht – PWA für die Beleuchtung bei einem Schul-Theaterstück.
  * Skript-PDF mit Licht-Cues am Rand, eigene Felder, Show-Modus.
  * Alles bleibt auf dem Gerät (IndexedDB), keine Konten. Optionaler Abgleich
  * zwischen Geräten über Supabase (siehe SB_URL weiter unten).

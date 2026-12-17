@@ -2,7 +2,7 @@
 
 Web-App (PWA) für die Beleuchtung bei einem Schul-Theaterstück: das Skript als PDF, Licht-Cues genau an der Stelle im Text, Regler am Pult mit Vorher → Nachher, Saallicht und ein Show-Modus mit großem GO-Knopf.
 
-Entwickelt von **Paul Andresen** ([github.com/2k6k4mfpzv-rgb](https://github.com/2k6k4mfpzv-rgb)) für das Eurythmie-Stück „Eine Weihnachtsgeschichte“ (Aufführungen am 15. und 16.12.2026). Gebaut ab dem 28.11.2026, im Einsatz am echten Lichtpult.
+Entwickelt von **Paul Andresen** ([github.com/2k6k4mfpzv-rgb](https://github.com/2k6k4mfpzv-rgb)) für ein Schul-Theaterstück (Aufführungen am 15. und 16.12.2026). Gebaut ab dem 28.11.2026, im Einsatz am echten Lichtpult.
 
 ## Was sie kann
 - Skript als PDF laden, Cues per Tippen an die richtige Stelle im Text setzen.
