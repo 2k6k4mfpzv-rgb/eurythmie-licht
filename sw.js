@@ -1,6 +1,7 @@
+// Licht · Copyright (c) 2026 Paul Andresen (https://github.com/2k6k4mfpzv-rgb) · MIT-Lizenz, siehe LICENSE
 // Offline-Speicher: App-Dateien liegen im Cache, damit alles ohne WLAN läuft.
 // Neue Version: CACHE hochzählen.
-const CACHE = 'licht-v19';
+const CACHE = 'licht-v20';
 const ASSETS = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js',

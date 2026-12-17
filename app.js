@@ -2,7 +2,11 @@
 /*
  * Licht – PWA für die Beleuchtung beim Eurythmie-Stück.
  * Skript-PDF mit Licht-Cues am Rand, eigene Felder, Show-Modus.
- * Alles bleibt auf dem Gerät (IndexedDB), keine Konten, kein Server.
+ * Alles bleibt auf dem Gerät (IndexedDB), keine Konten. Optionaler Abgleich
+ * zwischen Geräten über Supabase (siehe SB_URL weiter unten).
+ *
+ * Copyright (c) 2026 Paul Andresen (https://github.com/2k6k4mfpzv-rgb)
+ * Lizenz: MIT, siehe LICENSE. Dieser Hinweis muss in jeder Kopie erhalten bleiben.
  */
 
 // ---------- kleine Helfer ----------
@@ -784,7 +788,7 @@ function settingsHTML() {
       <p class="help">${sync.code
         ? 'Löscht nur auf diesem Gerät und trennt es vom Code. Die Kopie auf dem Server und auf anderen Geräten bleibt erhalten.'
         : 'Alle Daten liegen nur auf diesem Gerät.'}</p>
-      ${appVersion ? `<p class="help">Entwickelt von Paul · Version ${appVersion}</p>` : ''}`;
+      <p class="help">Entwickelt von Paul Andresen${appVersion ? ` · Version ${appVersion}` : ''} · MIT-Lizenz</p>`;
   }
   return `
     <div class="phead"><h2>Einstellungen</h2><button class="ghost icon" data-act="close" title="Schließen">${icon('x')}</button></div>
@@ -1047,6 +1051,7 @@ function showWelcome() {
   $('#hist').classList.add('hidden');
   $('[data-wact="pdf"]').textContent = 'Skript laden (PDF)';
   $('#docname').textContent = '';
+  $('#wJoin').classList.toggle('hidden', !SYNC_AVAILABLE);
 }
 // Start-Bildschirm, wenn schon ein Skript da ist: weitermachen oder etwas anderes laden
 // Versionsnummer aus dem Cache-Namen der installierten App (licht-v17 → Version 17)
@@ -1069,7 +1074,7 @@ function showHome() {
   $('#resume').classList.remove('hidden');
   $('#resumeName').textContent = state.pdfName || 'Skript';
   $('#resumeMeta').textContent = Tn(state.cues.length) + (sync.code ? ` · Sync an (${sync.code})` : ' · nur auf diesem Gerät');
-  $('#wJoin').classList.toggle('hidden', !!sync.code);
+  $('#wJoin').classList.toggle('hidden', !!sync.code || !SYNC_AVAILABLE);
   $('[data-wact="pdf"]').textContent = 'Anderes Skript laden';
   renderHistory();
 }
@@ -1536,8 +1541,11 @@ async function restoreSnapshot(i) {
 // ---------- Abgleich zwischen Geräten (Sync mit Code) ----------
 // Erst lokal: Die App läuft immer mit den Daten auf dem Gerät. Ist ein Code verbunden,
 // gleicht sie im Hintergrund mit dem Server ab (Supabase), sobald Internet da ist.
+// Beide leer lassen = Abgleich aus, die App läuft dann nur lokal.
+// Eigene Datenbank: Supabase-Projekt anlegen, schema.sql ausführen, hier URL und Publishable Key eintragen.
 const SB_URL = 'https://svqaezlvjxkbjwkuykyc.supabase.co';
 const SB_KEY = 'sb_publishable_jmEoglUBlYXbjqaZbHv1XQ_57yxx39h'; // öffentlicher Schlüssel, darf im Code stehen
+const SYNC_AVAILABLE = !!(SB_URL && SB_KEY);
 const sync = { code: '', version: 0, pdfHash: '', last: 0, status: 'off', busy: false, timer: null, poll: null };
 let localPdfHash = '';
 let hashes = {}; // letzter bekannter Inhalt pro Cue, um Änderungen zu erkennen
@@ -1739,6 +1747,7 @@ function makeCode() {
 const normCode = (s) => { const x = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return x.length === 8 ? x.slice(0, 4) + '-' + x.slice(4) : ''; };
 
 async function syncCreate() {
+  if (!SYNC_AVAILABLE) return;
   if (!navigator.onLine) return toast('Dafür braucht es kurz Internet.');
   try {
     let code = '';
@@ -1757,6 +1766,7 @@ async function syncCreate() {
 }
 
 async function syncJoin() {
+  if (!SYNC_AVAILABLE) return;
   const raw = await askText('Code vom anderen Gerät eingeben (steht dort unter Einstellungen → Daten).', 'ABCD-1234', 'Verbinden');
   if (raw == null) return;
   const code = normCode(raw);
@@ -1809,6 +1819,9 @@ window.addEventListener('offline', () => { if (sync.code) setSyncStatus('err'); 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); });
 
 function syncSettingsHTML() {
+  if (!SYNC_AVAILABLE) {
+    return `<p class="help" style="margin-top:0">In dieser Fassung ist der Abgleich zwischen Geräten aus, alles bleibt auf diesem Gerät. Wie man ihn mit einer eigenen Datenbank wieder einschaltet, steht in der Anleitung. Von Gerät zu Gerät geht es auch mit „Sicherung speichern“ und „Sicherung öffnen“.</p>`;
+  }
   if (!sync.code) {
     return `<div class="group">
         <button class="action" data-act="sync-new">${icon('plus')}<span class="grow">Sync einschalten (neuer Code)</span><span class="chev">${icon('chev')}</span></button>
@@ -1873,7 +1886,7 @@ function askText(text, placeholder, okLabel) {
   initHashes();
   if (buf) localPdfHash = await sha256(buf);
   try {
-    const sv = await DB.get('sync');
+    const sv = SYNC_AVAILABLE ? await DB.get('sync') : null;
     if (sv && sv.code) {
       Object.assign(sync, sv);
       setSyncStatus(navigator.onLine ? 'busy' : 'err');
