@@ -1,3 +1,4 @@
+-- Licht · Copyright (c) 2026 Paul Andresen (https://github.com/2k6k4mfpzv-rgb) · MIT-Lizenz, siehe LICENSE
 -- Bauplan der Datenbank für den Sync (Supabase-Projekt „Eurythmie Licht“)
 -- Eine Zeile pro Projekt-Code. Direkter Zugriff ist gesperrt (RLS ohne Regeln),
 -- die App spricht nur über die Funktionen unten, und die verlangen den Code.
